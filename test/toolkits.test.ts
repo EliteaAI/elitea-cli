@@ -153,6 +153,8 @@ function world() {
       { id: 401, name: "v1", status: "published", tools: [] as Array<Record<string, unknown>> },
     ],
     nextId: 100,
+    /** The user's personal project; set to P to make the active project the personal one. */
+    personalProjectId: PERSONAL,
     refuse: undefined as undefined | { status: number; body: unknown },
     test: { status: 200, body: { result: { success: true, result: { total: 1, issues: ["EL-1"] } } } as unknown },
     /** Someone else attaches this toolkit right before the next PATCH. */
@@ -175,7 +177,7 @@ function serve() {
     const json = (data: unknown, status = 200) => Response.json(data, { status });
     let m: RegExpMatchArray | null;
 
-    if (path === "/api/v2/auth/user/") return json({ id: 7, name: "Ada", email: "ada@a.test", personal_project_id: PERSONAL });
+    if (path === "/api/v2/auth/user/") return json({ id: 7, name: "Ada", email: "ada@a.test", personal_project_id: w.personalProjectId });
     if (path === `${CORE}/toolkits/prompt_lib/${P}`) {
       const mcp = url.searchParams.get("mcp") === "true";
       return json(mcp ? { mcp_local: { title: "mcp_local", metadata: { label: "Local MCP" }, properties: {} } } : types);
@@ -462,6 +464,12 @@ describe("create (AC-5…AC-7)", () => {
     expect((writes()[0]!.body!.settings as Record<string, unknown>).jira_configuration).toEqual({ elitea_title: "my_jira", private: true });
     await createCommand({ file: await file("b.yaml", "type: jira\nname: B\ncredential: public_jira\n") });
     expect((writes()[1]!.body!.settings as Record<string, unknown>).jira_configuration).toEqual({ elitea_title: "public_jira", private: false });
+  });
+
+  it("in the personal project its own credentials are personal (private: true), as the UI saves them (#7821)", async () => {
+    w.personalProjectId = P;
+    await createCommand({ file: await file("a.yaml", "type: jira\nname: A\ncredential: Jira EL\n") });
+    expect((writes()[0]!.body!.settings as Record<string, unknown>).jira_configuration).toEqual({ elitea_title: "jira_el", private: true });
   });
 
   it("no match → exit 5; two at the same level → matches several; another type's credential doesn't count; nothing sent", async () => {

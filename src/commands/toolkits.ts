@@ -372,8 +372,10 @@ async function resolveCredential(s: Session, title: string, types: string[]): Pr
   const user = await s.client.getUser();
   const fits = (c: Credential) => types.length === 0 || types.includes(c.type);
   const own = await s.client.listCredentials(s.projectId, { includeShared: true });
+  // In the personal project its own credentials are the personal ones: the UI saves them `private: true`.
+  const ownLevel: CredentialLevel = user.personal_project_id === s.projectId ? "personal" : "project";
   const levels: Array<[CredentialLevel, () => Promise<Credential[]>]> = [
-    ["project", async () => own.filter((c) => c.project_id === s.projectId)],
+    [ownLevel, async () => own.filter((c) => c.project_id === s.projectId)],
     ["personal", async () => (user.personal_project_id === s.projectId ? [] : s.client.listCredentials(user.personal_project_id).catch(() => []))],
     ["shared", async () => own.filter((c) => c.project_id !== s.projectId && (c.project_id === PUBLIC_PROJECT_ID || c.shared))],
   ];
