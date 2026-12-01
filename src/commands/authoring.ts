@@ -2,17 +2,23 @@ import { confirm } from "@inquirer/prompts";
 import { readFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import {
+  type FileTool,
   NotSentError,
   REPLACE_HINT,
+  type ToolkitPlan,
   changedFields,
   checkPipelineYaml,
   createBody,
+  currentToolsView,
   editableView,
   formatValidation,
   isFixable,
   newVersionBody,
   parseDocument,
-  toolsNote,
+  parseFileTools,
+  plannedToolsView,
+  toolkitNote,
+  toolkitPlan,
   unifiedDiff,
   updateBody,
   versionCreateHint,
@@ -20,7 +26,7 @@ import {
 } from "../authoring.js";
 import { ctx } from "../context.js";
 import { createTempFile, editFile, removeTempFile } from "../editor.js";
-import type { AgentVersion, AgentVersionSummary, EliteaAgent, EliteaAgentDetails, EliteaClient } from "../elitea.js";
+import { type AgentVersion, type AgentVersionSummary, type EliteaAgent, type EliteaAgentDetails, type EliteaClient, EliteaError } from "../elitea.js";
 import { CliError, EXIT, needsTerminal, notFoundError, usageError } from "../errors.js";
 import { confirmDestructive, readStdin } from "../interaction.js";
 import { findModel } from "../models.js";
@@ -28,6 +34,7 @@ import { type OutputFormat, parseFormat, printData, printQuiet } from "../output
 import { type ItemKind, isPipeline, resolveAgent, resolveVersion } from "../resolve.js";
 import { isInteractive } from "../session.js";
 import { projectSession } from "./common.js";
+import { relationRefusal } from "./toolkits.js";
 
 type Doc = Record<string, unknown>;
 
@@ -209,6 +216,7 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
   const source = sourceName((opts.file ?? opts.yaml)!);
   const doc = opts.file !== undefined ? parseDocument(text, source) : undefined;
   if (doc === undefined) checkPipelineYaml(text, source);
+  const fileTools = doc ? parseFileTools(doc.tools, source) : undefined;
 
   const { client, projectId, details } = await target(kind, query, opts, "update");
   const summary = resolveVersion(details, opts.agentVersion);
@@ -216,25 +224,36 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
   const currentView = editableView(current as Doc);
 
   let changes: Doc;
+  let plan: ToolkitPlan | undefined;
   if (doc) {
-    const note = toolsNote(doc.tools, current.tools, kind);
-    if (note) console.error(note);
     if (typeof doc.name === "string" && doc.name !== current.name) {
       console.error(`The file names version "${doc.name}"; ${where(details, summary)} is updated and keeps its name`);
     }
     changes = changedFields(currentView, editableView(doc));
+    // AC-8b: `tools` replaces the attached toolkits (the PUT ignores it: they have their own endpoint).
+    plan = toolkitPlan(fileTools, current.tools);
+    if (plan) {
+      for (const t of plan.attach) await existingToolkit(client, projectId, t);
+      for (const line of toolkitNote(plan, current.tools)) console.error(line);
+    }
   } else {
     // AC-9: only the pipeline YAML of the version.
     changes = text === (current.instructions ?? "") ? {} : { instructions: text };
   }
 
   if (opts.dryRun) {
-    const diff = unifiedDiff(asYaml(currentView), asYaml({ ...currentView, ...changes }), `${where(details, summary)} (EliteA)`, source);
+    const withTools = (view: Doc, tools: Doc[] | undefined) => (tools === undefined ? view : { ...view, tools });
+    const diff = unifiedDiff(
+      asYaml(withTools(currentView, plan && currentToolsView(current.tools))),
+      asYaml(withTools({ ...currentView, ...changes }, plan && plannedToolsView(plan))),
+      `${where(details, summary)} (EliteA)`,
+      source,
+    );
     if (diff) process.stdout.write(diff);
     else console.error("No changes");
     return;
   }
-  if (Object.keys(changes).length === 0) {
+  if (Object.keys(changes).length === 0 && !plan) {
     console.error("No changes");
     return;
   }
@@ -246,8 +265,61 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
     if (!result.valid) throw new CliError("The pipeline YAML has errors; nothing saved", EXIT.conflict);
   }
   await ensureUnchanged(client, projectId, details, summary, current.instructions_sha256);
-  const updated = await sendUpdate(client, projectId, kind, details, summary, current, changes);
+  let updated: AgentVersion = current;
+  if (Object.keys(changes).length) updated = await sendUpdate(client, projectId, kind, details, summary, current, changes);
+  if (plan) {
+    await applyToolkitPlan(client, projectId, kind, details, summary, plan, Object.keys(changes).length > 0);
+    // The PUT's answer has the old toolkits: show the version as it is now.
+    updated = await client.getVersion(projectId, details.id, summary.id);
+  }
   report(format, updated, updated.id ?? summary.id, `Updated ${where(details, summary)}`);
+}
+
+/** A toolkit the file attaches must exist in the project; else exit 5 before anything is sent. */
+async function existingToolkit(client: EliteaClient, projectId: number, t: FileTool): Promise<void> {
+  try {
+    await client.getToolkit(projectId, t.id);
+  } catch (err) {
+    if (err instanceof EliteaError && [400, 404].includes(err.status)) {
+      throw notFoundError(`Toolkit ${t.id} not found in project ${projectId} — run \`elitea-cli toolkits list\``);
+    }
+    throw err;
+  }
+}
+
+/**
+ * AC-8b: detach, change the selection of, then attach toolkits — one platform call each (there is
+ * no call that replaces the list). A refusal part-way stops there and says what was already applied,
+ * exit 6, so a script never takes a partial update for a full one.
+ */
+async function applyToolkitPlan(
+  client: EliteaClient,
+  projectId: number,
+  kind: ItemKind,
+  details: EliteaAgentDetails,
+  version: AgentVersionSummary,
+  plan: ToolkitPlan,
+  fieldsSaved: boolean,
+): Promise<void> {
+  const at = where(details, version);
+  const done: string[] = fieldsSaved ? ["the version's fields"] : [];
+  const steps = [
+    ...plan.detach.map((t) => ({ id: t.id, attach: false, selected: undefined as string[] | undefined, what: `detached ${t.label}` })),
+    // has_relation on an attached toolkit with selected_tools changes only its selection.
+    ...plan.reselect.map((t) => ({ id: t.id, attach: true, selected: t.selected, what: `changed the tools of ${t.label}` })),
+    ...plan.attach.map((t) => ({ id: t.id, attach: true, selected: t.selected, what: `attached ${t.label}` })),
+  ];
+  for (const step of steps) {
+    try {
+      await client.setToolkitRelation(projectId, step.id, { agentId: details.id, versionId: version.id, attach: step.attach, selectedTools: step.selected });
+    } catch (err) {
+      const refused = relationRefusal(err, at, kind);
+      if (done.length === 0) throw refused;
+      const reason = refused instanceof Error ? refused.message : String(refused);
+      throw new CliError(`${reason}\n${at} is updated only in part: ${done.join(", ")}; run \`elitea-cli ${kind}s get ${details.id}\` to see it`, EXIT.conflict);
+    }
+    done.push(step.what);
+  }
 }
 
 const slug = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "item";
