@@ -1,6 +1,6 @@
 {
   "name": "@eliteaai/elitea-cli",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Launch Claude Code on top of EliteA and work with EliteA projects, agents and pipelines from the terminal",
   "keywords": [
     "elitea",
