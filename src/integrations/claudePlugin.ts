@@ -120,7 +120,9 @@ the id only. Each one asks the user for permission when you run it: that is expe
   again without \`--dry-run\`. A file with only the changed fields works too: fields left out keep
   their value. \`--agent-version <name|id>\` targets a version other than the default one.
   Pipeline YAML only: \`elitea-cli pipelines update <pipeline> --yaml <file>\`.
-  \`update\` never changes toolkits (\`tools\`): use \`agents toolkits add|remove\` (see Toolkits).
+  A \`tools\` list in the file replaces the version's attached toolkits (by \`id\`, with
+  \`settings.selected_tools\`); leave \`tools\` out to keep them. To attach or detach one toolkit, use
+  \`agents toolkits add|remove\` (see Toolkits).
 - **Published version** ("can not be updated"): create a new version and change that one.
 - **Versions**: \`elitea-cli agents version create <agent> <new name> [--from <version>]\` copies a
   version; \`elitea-cli agents version default <agent> <version>\` makes it the default.

@@ -3,6 +3,7 @@ import { colorEnabled } from "./context.js";
 import { type AgentVersion, EliteaError, type PipelineIssue, type PipelineValidation } from "./elitea.js";
 import { CliError, EXIT, usageError } from "./errors.js";
 import type { ItemKind } from "./resolve.js";
+import { selectedNames } from "./toolkitsCore.js";
 
 /**
  * Pure helpers of story 04 (create/update/edit/version/delete from files): reading the files,
@@ -145,38 +146,112 @@ export function stableJson(value: unknown): string {
   );
 }
 
-type Tool = NonNullable<AgentVersion["tools"]>[number];
-
-const toolKey = (tools: unknown): string =>
-  stableJson(
-    (Array.isArray(tools) ? tools : [])
-      .map((t) => (isObject(t) ? { id: t.id ?? null, settings: t.settings ?? null } : t))
-      .sort((a, b) => stableJson(a).localeCompare(stableJson(b))),
-  );
+/** "github (12)"; the id alone when the entry has no name. */
+function toolLabel(t: Doc): string {
+  const name = [t.toolkit_name, t.name, t.type].find((v) => typeof v === "string" && v !== "") as string | undefined;
+  if (name === undefined) return t.id === undefined ? "?" : String(t.id);
+  return t.id === undefined ? name : `${name} (${String(t.id)})`;
+}
 
 /** "github (12), jira (13)"; "(none)" for an empty list. */
 export function toolsSummary(tools: unknown): string {
-  const list = (Array.isArray(tools) ? tools : []).filter(isObject) as Tool[];
-  if (list.length === 0) return "(none)";
-  return list
-    .map((t) => {
-      const name = t.toolkit_name ?? t.name ?? t.type;
-      if (name === undefined) return t.id === undefined ? "?" : String(t.id);
-      return t.id === undefined ? name : `${name} (${t.id})`;
-    })
-    .join(", ");
+  const list = (Array.isArray(tools) ? tools : []).filter(isObject);
+  return list.length === 0 ? "(none)" : list.map(toolLabel).join(", ");
+}
+
+/** A `tools` entry of a version file: the toolkit's id and, when the file gives them, its selected tools. */
+export interface FileTool {
+  id: number;
+  label: string;
+  selected?: string[];
 }
 
 /**
- * The version PUT ignores `tools` (toolkits are attached with their own endpoint): a file whose
- * tools differ from the attached ones gets a note on stderr instead of a silent no-op (AC-8b).
+ * The file's `tools` list (AC-8b), checked before anything is sent: a list of entries with a
+ * toolkit `id`; `settings.selected_tools` picks the version's tools of that toolkit. Only the id and
+ * the selection are used — the toolkit's other settings belong to the toolkit (`toolkits update`).
+ * `undefined` when the file has no `tools` key: the attached toolkits stay as they are (AC-8a).
  */
-export function toolsNote(fileTools: unknown, currentTools: unknown, kind: ItemKind): string | undefined {
-  if (fileTools === undefined || toolKey(fileTools) === toolKey(currentTools ?? [])) return undefined;
-  return (
-    `The file changes the attached toolkits (${toolsSummary(currentTools)} → ${toolsSummary(fileTools)}); ` +
-    `update does not change toolkits — use \`elitea-cli ${kind}s toolkits add|remove\``
-  );
+export function parseFileTools(tools: unknown, source: string): FileTool[] | undefined {
+  if (tools === undefined) return undefined;
+  if (tools === null) return [];
+  if (!Array.isArray(tools)) throw usageError(`${source}: tools must be a list of {id, settings} entries, as \`get -o json\` prints it`);
+  const seen = new Set<number>();
+  return tools.map((t, i) => {
+    if (!isObject(t) || !Number.isInteger(t.id)) {
+      throw usageError(`${source}: tools[${i}] has no toolkit id — each entry needs "id" (see \`elitea-cli toolkits list\`)`);
+    }
+    const id = t.id as number;
+    if (seen.has(id)) throw usageError(`${source}: toolkit ${id} is listed twice in tools`);
+    seen.add(id);
+    const raw = isObject(t.settings) ? t.settings.selected_tools : undefined;
+    if (raw !== undefined && raw !== null && !Array.isArray(raw)) throw usageError(`${source}: tools[${i}].settings.selected_tools must be a list of tool names`);
+    return { id, label: toolLabel(t), ...(Array.isArray(raw) ? { selected: selectedNames({ selected_tools: raw }) } : {}) };
+  });
+}
+
+/** What a file's `tools` changes on the version: toolkits to detach, to attach, and whose tools to change. */
+export interface ToolkitPlan {
+  detach: Array<{ id: number; label: string }>;
+  attach: FileTool[];
+  reselect: Array<{ id: number; label: string; from: string[]; selected: string[] }>;
+  /** The toolkits after the update, in the file's order (for the note and the dry-run diff). */
+  after: FileTool[];
+}
+
+const sameNames = (a: string[], b: string[]) => stableJson([...a].sort()) === stableJson([...b].sort());
+
+/**
+ * AC-8b: the file's list replaces the attached toolkits. Compared by toolkit id and selected tools
+ * (what the version itself decides); `undefined` when nothing changes. A file entry without
+ * `selected_tools` keeps the selection of an attached toolkit, and attaches a new one with all its tools.
+ */
+export function toolkitPlan(file: FileTool[] | undefined, currentTools: unknown): ToolkitPlan | undefined {
+  if (file === undefined) return undefined;
+  const current = (Array.isArray(currentTools) ? currentTools : []).filter((t): t is Doc => isObject(t) && typeof t.id === "number");
+  const byId = new Map(current.map((t) => [t.id as number, t]));
+  const wanted = new Set(file.map((t) => t.id));
+  const detach = current.filter((t) => !wanted.has(t.id as number)).map((t) => ({ id: t.id as number, label: toolLabel(t) }));
+  const attach: FileTool[] = [];
+  const reselect: ToolkitPlan["reselect"] = [];
+  const after: FileTool[] = [];
+  for (const t of file) {
+    const now = byId.get(t.id);
+    if (!now) {
+      attach.push(t);
+      after.push(t);
+      continue;
+    }
+    const label = toolLabel(now);
+    const from = selectedNames(isObject(now.settings) ? now.settings : undefined);
+    if (t.selected !== undefined && !sameNames(t.selected, from)) reselect.push({ id: t.id, label, from, selected: t.selected });
+    after.push({ id: t.id, label, selected: t.selected ?? from });
+  }
+  if (detach.length === 0 && attach.length === 0 && reselect.length === 0) return undefined;
+  return { detach, attach, reselect, after };
+}
+
+const toolList = (names: string[]) => (names.length ? names.join(", ") : "all");
+
+/** AC-8b: "This update changes the attached toolkits (<before> → <after>)", then one line per changed selection. */
+export function toolkitNote(plan: ToolkitPlan, currentTools: unknown): string[] {
+  const after = plan.after.length ? plan.after.map((t) => t.label).join(", ") : "(none)";
+  return [
+    `This update changes the attached toolkits (${toolsSummary(currentTools)} → ${after})`,
+    ...plan.reselect.map((r) => `  tools of ${r.label}: ${toolList(r.from)} → ${toolList(r.selected)}`),
+  ];
+}
+
+const viewEntry = (id: unknown, label: string, selected: string[]): Doc => ({ id, name: label, ...(selected.length ? { selected_tools: selected } : {}) });
+
+/** The version's toolkits as the dry-run diff shows them: id, name and the selected tools. */
+export function currentToolsView(tools: unknown): Doc[] {
+  return (Array.isArray(tools) ? tools : []).filter(isObject).map((t) => viewEntry(t.id, toolLabel(t), selectedNames(isObject(t.settings) ? t.settings : undefined)));
+}
+
+/** The toolkits after the update, in the same shape as `currentToolsView`. */
+export function plannedToolsView(plan: ToolkitPlan): Doc[] {
+  return plan.after.map((t) => viewEntry(t.id, t.label, t.selected ?? []));
 }
 
 /** Fields of `file` whose value differs from `current` (both editable views; `name` is never one). */

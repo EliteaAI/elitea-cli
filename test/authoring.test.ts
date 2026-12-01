@@ -22,7 +22,9 @@ import {
   formatValidation,
   newVersionBody,
   parseDocument,
-  toolsNote,
+  parseFileTools,
+  toolkitNote,
+  toolkitPlan,
   unifiedDiff,
   updateBody,
 } from "../src/authoring.js";
@@ -68,7 +70,7 @@ function world() {
     agent_type: "openai",
     instructions: "Review the diff.",
     llm_settings: { model_name: "gpt-5", temperature: 0.2 },
-    tools: [{ id: 12, name: "github", type: "github", toolkit_name: "github", settings: { repo: "a/b" }, author_id: 7 }],
+    tools: [{ id: 12, name: "github", type: "github", toolkit_name: "github", settings: { repo: "a/b", selected_tools: ["get_issue", "list_prs"] }, author_id: 7 }],
     variables: [],
     conversation_starters: [],
     welcome_message: "",
@@ -98,6 +100,13 @@ function world() {
     /** Set to make the next PUT/DELETE fail with this status and body. */
     refuse: undefined as undefined | { status: number; body: unknown },
     validation: { valid: true, errors: [], warnings: [] } as Record<string, unknown>,
+    /** The project's toolkits (12 is attached to the agent's versions). */
+    toolkits: [
+      { id: 12, name: "github", type: "github", toolkit_name: "github", settings: { repo: "a/b", selected_tools: ["get_issue", "list_prs"] }, author_id: 7 },
+      { id: 13, name: "jira", type: "jira", toolkit_name: "jira", settings: { selected_tools: ["search_using_jql"] }, author_id: 7 },
+    ] as Array<Record<string, unknown> & { id: number; settings: Record<string, unknown> }>,
+    /** Set to refuse the relation PATCH for these toolkit ids. */
+    refuseRelation: undefined as undefined | ((toolkitId: number) => boolean),
   };
 }
 
@@ -184,6 +193,28 @@ function serve() {
       return json({ id: a.id, name: a.name });
     }
     if (path === `${BASE}/validate_pipeline/prompt_lib/${P}` && method === "POST") return json(w.validation);
+    if ((m = path.match(new RegExp(`^${BASE}/tool/prompt_lib/${P}/(\\d+)$`)))) {
+      const toolkit = w.toolkits.find((t) => String(t.id) === m![1]);
+      if (!toolkit) return json({ error: `No such toolkit with id ${m[1]}` }, 400);
+      if (method === "GET") return json(toolkit);
+      if (method === "PATCH") {
+        // As EliteA's change_relation: attach, update the selection of an attached one, or detach.
+        if (w.refuseRelation?.(Number(m[1]))) return json({ error: "Version id 10 is published and can not be updated" }, 400);
+        const a = app(String(body!.entity_id))!;
+        const v = a.versions.find((x) => x.id === body!.entity_version_id)!;
+        const attached = v.tools.find((t) => t.id === toolkit.id);
+        const selected = body!.selected_tools as string[] | undefined;
+        if (body!.has_relation) {
+          if (attached && selected === undefined) return json({ error: `Already exists relation with toolkit id ${toolkit.id}` }, 400);
+          if (attached) attached.settings = { ...(attached.settings as object), selected_tools: selected };
+          else v.tools.push({ ...toolkit, settings: { ...toolkit.settings, ...(selected ? { selected_tools: selected } : {}) } });
+        } else {
+          if (!attached) return json({ error: `Already removed relation with toolkit id ${toolkit.id}` }, 400);
+          v.tools = v.tools.filter((t) => t !== attached);
+        }
+        return json({ has_relation: body!.has_relation, tool_id: toolkit.id });
+      }
+    }
     return new Response("unexpected", { status: 500 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -362,13 +393,92 @@ describe("update (AC-8…AC-9, AC-13, AC-14, AC-22)", () => {
     expect(errors).toEqual([]);
   });
 
-  it("a file without tools leaves toolkits alone; changed tools get a note and are not sent (AC-8a/b)", async () => {
+  const relations = () => writes().filter((c) => c.method === "PATCH" && c.path.startsWith(`${BASE}/tool/`));
+  const attachedIds = () => w.apps[0]!.versions[0]!.tools.map((t) => t.id);
+
+  it("a file without tools leaves the toolkits alone (AC-8a)", async () => {
+    await updateCommand("agent", "1", { file: await file("v.yaml", "instructions: New\n") });
+    expect(relations()).toEqual([]);
+    expect(attachedIds()).toEqual([12]);
+  });
+
+  it("tools replaces the attached toolkits: detach, then attach; the PUT gets no tools (AC-8b)", async () => {
     const path = await file("v.yaml", "instructions: New\ntools:\n  - id: 13\n    settings: {}\n");
     await updateCommand("agent", "1", { file: path });
     expect(writes()[0]!.body).not.toHaveProperty("tools");
-    expect(errors[0]).toBe(
-      "The file changes the attached toolkits (github (12) → 13); update does not change toolkits — use `elitea-cli agents toolkits add|remove`",
-    );
+    expect(relations().map((c) => [c.path, c.body])).toEqual([
+      [`${BASE}/tool/prompt_lib/${P}/12`, { entity_id: 1, entity_version_id: 10, entity_type: "agent", has_relation: false }],
+      [`${BASE}/tool/prompt_lib/${P}/13`, { entity_id: 1, entity_version_id: 10, entity_type: "agent", has_relation: true }],
+    ]);
+    expect(attachedIds()).toEqual([13]);
+    expect(errors).toEqual(["This update changes the attached toolkits (github (12) → 13)"]);
+    expect(logs).toEqual(["Updated Reviewer/base"]);
+  });
+
+  it("tools alone is a change: [] detaches everything, an extra toolkit is attached (AC-8b)", async () => {
+    await updateCommand("agent", "1", { file: await file("none.yaml", "tools: []\n") });
+    expect(writes().filter((c) => c.method === "PUT")).toEqual([]);
+    expect(attachedIds()).toEqual([]);
+    expect(errors).toEqual(["This update changes the attached toolkits (github (12) → (none))"]);
+    expect(logs).toEqual(["Updated Reviewer/base"]);
+
+    calls = [];
+    errors = [];
+    await updateCommand("agent", "1", { file: await file("two.json", JSON.stringify({ tools: [{ id: 12 }, { id: 13, settings: { selected_tools: ["search_using_jql"] } }] })) });
+    expect(relations().map((c) => c.body)).toEqual([
+      { entity_id: 1, entity_version_id: 10, entity_type: "agent", has_relation: true },
+      { entity_id: 1, entity_version_id: 10, entity_type: "agent", has_relation: true, selected_tools: ["search_using_jql"] },
+    ]);
+    expect(attachedIds()).toEqual([12, 13]);
+  });
+
+  it("the same toolkits as `get -o json` prints them → No changes; other selected_tools change the link only", async () => {
+    const same = await file("same.json", JSON.stringify({ tools: versionJson(w.apps[0]!, w.apps[0]!.versions[0]!).tools }));
+    await updateCommand("agent", "1", { file: same });
+    expect(writes()).toEqual([]);
+    expect(errors).toEqual(["No changes"]);
+
+    errors = [];
+    // Another setting (repo) is the toolkit's own: it is not compared and not sent.
+    await updateCommand("agent", "1", { file: await file("sel.yaml", "tools:\n  - id: 12\n    settings: {repo: x/y, selected_tools: [get_issue]}\n") });
+    expect(relations().map((c) => c.body)).toEqual([
+      { entity_id: 1, entity_version_id: 10, entity_type: "agent", has_relation: true, selected_tools: ["get_issue"] },
+    ]);
+    expect(errors).toEqual([
+      "This update changes the attached toolkits (github (12) → github (12))",
+      "  tools of github (12): get_issue, list_prs → get_issue",
+    ]);
+  });
+
+  it("--dry-run shows the toolkit change in the diff and sends nothing (AC-8b, AC-14)", async () => {
+    const out: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((s) => (out.push(String(s)), true));
+    await updateCommand("agent", "1", { file: await file("v.yaml", "tools:\n  - id: 13\n"), dryRun: true });
+    expect(writes()).toEqual([]);
+    const diff = out.join("");
+    expect(diff).toContain("-  - id: 12");
+    expect(diff).toContain("+  - id: 13");
+    expect(errors).toEqual(["This update changes the attached toolkits (github (12) → 13)"]);
+  });
+
+  it("a bad tools list exits 2 and an unknown toolkit exits 5, before anything is sent", async () => {
+    for (const content of ["tools: github\n", "tools:\n  - name: github\n", "tools:\n  - id: 12\n  - id: 12\n"]) {
+      expect(exitCodeOf(await failure(updateCommand("agent", "1", { file: await file("bad.yaml", content) })))).toBe(EXIT.usage);
+    }
+    expect(calls).toEqual([]);
+    const err = await failure(updateCommand("agent", "1", { file: await file("unknown.yaml", "instructions: New\ntools:\n  - id: 99\n") }));
+    expect(exitCodeOf(err)).toBe(EXIT.notFound);
+    expect(err!.message).toContain("Toolkit 99 not found");
+    expect(writes()).toEqual([]);
+  });
+
+  it("a refusal part-way exits 6 and says what was already applied", async () => {
+    w.refuseRelation = (id) => id === 13;
+    const err = await failure(updateCommand("agent", "1", { file: await file("v.yaml", "welcome_message: Hi\ntools:\n  - id: 13\n") }));
+    expect(exitCodeOf(err)).toBe(EXIT.conflict);
+    expect(err!.message).toContain("can not be updated");
+    expect(err!.message).toContain("Reviewer/base is updated only in part: the version's fields, detached github (12)");
+    expect(logs).toEqual([]);
   });
 
   it("no change → 'No changes', nothing sent", async () => {
@@ -582,7 +692,7 @@ describe("versions (AC-15…AC-17)", () => {
     const post = writes()[0]!;
     expect(post.path).toBe(`${BASE}/versions/prompt_lib/${P}/1`);
     expect(post.body).toMatchObject({ name: "v3", instructions: "Review the diff.", copy_skills_from_version_id: 10 });
-    expect(post.body!.tools).toEqual([{ id: 12, name: "github", type: "github", toolkit_name: "github", settings: { repo: "a/b" } }]);
+    expect(post.body!.tools).toEqual([{ id: 12, name: "github", type: "github", toolkit_name: "github", settings: { repo: "a/b", selected_tools: ["get_issue", "list_prs"] } }]);
     for (const key of ["id", "status", "author_id", "created_at", "instructions_sha256"]) expect(post.body).not.toHaveProperty(key);
     expect(logs).toEqual([expect.stringMatching(/^Created version v3 \(\d+\) of Reviewer, from base$/)]);
   });
@@ -725,11 +835,15 @@ describe("helpers", () => {
     expect(updateBody({ name: "base" }, { notes: "keep" }, { meta: { step_limit: 5 } })).toEqual({ name: "base", meta: { step_limit: 5 }, notes: "keep" });
   });
 
-  it("toolsNote compares by id and settings only", () => {
-    const current = [{ id: 1, name: "x", settings: { a: 1 }, author_id: 7 }];
-    expect(toolsNote(undefined, current, "agent")).toBeUndefined();
-    expect(toolsNote([{ id: 1, settings: { a: 1 } }], current, "agent")).toBeUndefined();
-    expect(toolsNote([], current, "agent")).toContain("(x (1) → (none))");
+  it("toolkitPlan compares by id and selected tools only", () => {
+    const current = [{ id: 1, name: "x", settings: { a: 1, selected_tools: ["t1"] }, author_id: 7 }];
+    const plan = (tools: unknown) => toolkitPlan(parseFileTools(tools, "f"), current);
+    expect(plan(undefined)).toBeUndefined();
+    expect(plan([{ id: 1, settings: { a: 2 } }])).toBeUndefined();
+    expect(plan([{ id: 1, settings: { selected_tools: ["t1"] } }])).toBeUndefined();
+    expect(plan([])).toMatchObject({ detach: [{ id: 1 }], attach: [], reselect: [] });
+    expect(plan([{ id: 1, settings: { selected_tools: ["t2"] } }])).toMatchObject({ detach: [], attach: [], reselect: [{ id: 1, from: ["t1"], selected: ["t2"] }] });
+    expect(toolkitNote(plan([{ id: 2, name: "y" }])!, current)).toEqual(["This update changes the attached toolkits (x (1) → y (2))"]);
   });
 
   it("newVersionBody keeps toolkits by id without their author", () => {

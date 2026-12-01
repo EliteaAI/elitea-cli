@@ -15,7 +15,7 @@ import {
 import { CliError, EXIT, needsTerminal, notFoundError, usageError } from "../errors.js";
 import { confirmDestructive, readStdin } from "../interaction.js";
 import { type OutputFormat, formatTable, parseFormat, printData, printQuiet, render } from "../output.js";
-import { resolveAgent, resolveVersion } from "../resolve.js";
+import { type ItemKind, resolveAgent, resolveVersion } from "../resolve.js";
 import { isInteractive } from "../session.js";
 import {
   type CredentialLevel,
@@ -606,10 +606,10 @@ async function agentTarget(agentQuery: string, opts: ToolkitOptions, verb: strin
  * A relation write refused (AC-15): a published version → story 04 AC-13; the link added or removed
  * by someone else since it was read → story 04 AC-22; anything else as the platform says it.
  */
-function relationRefusal(err: unknown, where: string): unknown {
+export function relationRefusal(err: unknown, where: string, kind: ItemKind = "agent"): unknown {
   const text = err instanceof EliteaError ? (err.platform?.text ?? "") : "";
   if (/Already (exists|removed) relation/i.test(text)) return new CliError(`${where} was changed on the server since you opened it; run the command again`, EXIT.conflict);
-  const mapped = writeRefusal(err, { notUpdatable: versionCreateHint("agent") });
+  const mapped = writeRefusal(err, { notUpdatable: versionCreateHint(kind) });
   return mapped === err ? refusal(err) : mapped;
 }
 

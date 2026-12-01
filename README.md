@@ -379,9 +379,14 @@ Changes one version (`--agent-version`, default: the default version) and prints
 fields that differ from the version are sent, and **fields the file leaves out keep their value**.
 A file never renames a version.
 
-- **Toolkits are not changed by `update`** (EliteA attaches them separately). A `tools` list that
-  differs from the attached toolkits prints `The file changes the attached toolkits (<now> → <file>);
-  update does not change toolkits` on stderr; use `agents toolkits add|remove`.
+- **A `tools` list replaces the attached toolkits** of the version: toolkits not in the list are
+  detached, new ones attached, and `settings.selected_tools` of an entry sets which of its tools the
+  version uses (left out: all for a new toolkit, unchanged for an attached one). Only each entry's
+  `id` and `selected_tools` count; the toolkit's other settings are changed with `toolkits update`.
+  stderr shows `This update changes the attached toolkits (<before> → <after>)`, and `--dry-run`
+  shows it in the diff. `tools: []` detaches all; a file without `tools` leaves them as they are.
+  A toolkit id that doesn't exist → exit 5, nothing sent. EliteA changes toolkits one by one: if
+  it refuses one part-way, the CLI says what was already applied and exits 6.
 - A published version can't be changed: EliteA's text and `Create a new version with
   elitea-cli agents version create`, exit 6.
 - Before saving, the version is read again. If someone saved it since (its instructions changed),
