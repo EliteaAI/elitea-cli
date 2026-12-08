@@ -108,6 +108,59 @@ export interface EliteaTag {
   name: string;
 }
 
+/** One row of `GET skills` (no versions; tags and authors are those of all its versions). */
+export interface EliteaSkill {
+  id: number;
+  name: string;
+  description?: string | null;
+  created_at?: string;
+  tags?: Array<{ id?: number; name: string }>;
+  authors?: Array<{ id: number; email?: string; name?: string | null }>;
+  has_published_version?: boolean;
+  [key: string]: unknown;
+}
+
+/** A skill version in full (`version_details`, and the answer of a version create/update). */
+export interface SkillVersion {
+  id: number;
+  name: string;
+  instructions: string;
+  status?: string | null;
+  author_id?: number;
+  author?: { id: number; email?: string; name?: string | null } | null;
+  tags?: Array<{ id?: number; name: string }>;
+  created_at?: string;
+  meta?: Record<string, unknown> | null;
+  run_settings?: { llm_settings?: { model_name?: string | null; [key: string]: unknown } | null; ignore_project_context?: boolean } | null;
+  [key: string]: unknown;
+}
+
+/** `GET skill/…/<id>[/<version>]`: the skill, its versions and one version in full. */
+export interface EliteaSkillDetails {
+  id: number;
+  name: string;
+  description: string;
+  versions: AgentVersionSummary[];
+  version_details?: SkillVersion | null;
+  default_version_id?: number | null;
+  meta?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+/** `POST skill_predict` (sync): the run's result and which version and model ran. */
+export interface SkillRunResponse {
+  result?: { output_text?: string; chat_history?: Array<{ role?: string; type?: string; content?: unknown }>; error?: unknown; [key: string]: unknown };
+  error?: string;
+  run_id?: string;
+  stream_id?: string;
+  skill_id?: number;
+  skill_version_id?: number;
+  version_name?: string;
+  model?: { model_name?: string | null; model_project_id?: number | null };
+  model_fallback?: boolean;
+  [key: string]: unknown;
+}
+
 export interface ConversationParticipant {
   id: number;
   /** user, application (agents and pipelines), dummy (the platform's own replies), toolkit, llm, skill… */
@@ -312,6 +365,10 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface RequestOptions {
   /** JSON body. */
   body?: unknown;
+  /** Aborts the request (a client-side timeout, Ctrl-C). */
+  signal?: AbortSignal;
+  /** Node's fetch dispatcher for this request (see `longWaitDispatcher`). */
+  dispatcher?: unknown;
   /** multipart/form-data body (file uploads); fetch sets the boundary. */
   form?: FormData;
   /** A body sent unchanged (the `api` command's -f); set Content-Type in `headers`. */
@@ -335,6 +392,23 @@ export interface ListAgentsOptions {
   authorId?: number;
   /** Stop after this many rows. */
   maxTotal?: number;
+}
+
+/**
+ * A fetch dispatcher without Node's 5-minute headers/body timeouts, for a sync call that EliteA
+ * answers only when the run ends (`skill_predict`): the CLI's own --timeout decides instead.
+ * Built from the class of Node's global undici dispatcher (no extra dependency); that exists once
+ * any fetch ran, which every command does before a run. undefined → the default timeouts apply.
+ */
+export function longWaitDispatcher(): unknown {
+  const global = (globalThis as Record<symbol, unknown>)[Symbol.for("undici.globalDispatcher.1")];
+  const Agent = (global as { constructor?: unknown } | undefined)?.constructor;
+  if (typeof Agent !== "function") return undefined;
+  try {
+    return new (Agent as new (opts: object) => unknown)({ headersTimeout: 0, bodyTimeout: 0 });
+  } catch {
+    return undefined;
+  }
 }
 
 /** Public project that holds the shared models; not a useful default for users. */
@@ -373,8 +447,10 @@ export class EliteaClient {
     let res: Response;
     try {
       // An invalid token gets a 302 to the login page, not a 401.
-      res = await this.fetchImpl(`${this.baseUrl}${url}`, { method, headers, body, redirect: "manual" });
+      const extra = { ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.dispatcher ? { dispatcher: opts.dispatcher } : {}) };
+      res = await this.fetchImpl(`${this.baseUrl}${url}`, { method, headers, body, redirect: "manual", ...extra } as RequestInit);
     } catch (err) {
+      if (opts.signal?.aborted) throw err;
       const reason = ((err as Error).cause as Error | undefined)?.message ?? (err as Error).message;
       if (isDebug()) console.error(`${method} ${redactPath(url, ctx.secretKeys)} → network error (${Date.now() - started} ms)`);
       throw new EliteaError(`Cannot reach ${this.baseUrl}: ${reason}`, 0);
@@ -703,6 +779,104 @@ export class EliteaClient {
       `/api/v2/elitea_core/application_skills/prompt_lib/${projectId}/${versionId}`,
     );
     return res.skills ?? [];
+  }
+
+  /**
+   * The project's skills, newest first, all pages. `query` searches name and description on the
+   * server; tags (ids) must all match; statuses and the author match any version.
+   */
+  async listSkills(
+    projectId: number,
+    opts: { query?: string; tagIds?: number[]; statuses?: string[]; authorId?: number; maxTotal?: number; pageSize?: number } = {},
+  ): Promise<EliteaSkill[]> {
+    const pageSize = opts.pageSize ?? 100;
+    const max = opts.maxTotal ?? Infinity;
+    const skills: EliteaSkill[] = [];
+    for (;;) {
+      const limit = Math.min(pageSize, max - skills.length);
+      if (limit <= 0) return skills;
+      const params = new URLSearchParams({ limit: String(limit), offset: String(skills.length) });
+      if (opts.query) params.set("query", opts.query);
+      if (opts.tagIds?.length) params.set("tags", opts.tagIds.join(","));
+      if (opts.statuses?.length) params.set("statuses", opts.statuses.join(","));
+      if (opts.authorId !== undefined) params.set("author_id", String(opts.authorId));
+      const page = await this.get<{ total: number; rows: EliteaSkill[] }>(`/api/v2/elitea_core/skills/prompt_lib/${projectId}?${params}`);
+      skills.push(...page.rows);
+      if (page.rows.length === 0 || skills.length >= page.total) return skills;
+    }
+  }
+
+  /** The skill, its versions and one version in full (the default one without `versionId`). */
+  getSkill(projectId: number, skillId: number, versionId?: number): Promise<EliteaSkillDetails> {
+    return this.get<EliteaSkillDetails>(`/api/v2/elitea_core/skill/prompt_lib/${projectId}/${skillId}${versionId === undefined ? "" : `/${versionId}`}`);
+  }
+
+  /** New skill with exactly one version, named base. 201 → the skill with `version_details`. */
+  createSkill(projectId: number, body: Record<string, unknown>): Promise<EliteaSkillDetails> {
+    return this.request<EliteaSkillDetails>("POST", `/api/v2/elitea_core/skills/prompt_lib/${projectId}`, { body });
+  }
+
+  /** The skill's own fields (description, meta); no version selector. 200 → the skill. */
+  updateSkill(projectId: number, skillId: number, body: Record<string, unknown>): Promise<EliteaSkillDetails> {
+    return this.request<EliteaSkillDetails>("PUT", `/api/v2/elitea_core/skill/prompt_lib/${projectId}/${skillId}`, { body });
+  }
+
+  /** One version: `{version: {…}}` with only the fields to write. 200 → the version. */
+  updateSkillVersion(projectId: number, skillId: number, versionId: number, fields: Record<string, unknown>): Promise<SkillVersion> {
+    return this.request<SkillVersion>("PUT", `/api/v2/elitea_core/skill/prompt_lib/${projectId}/${skillId}/${versionId}`, { body: { version: fields } });
+  }
+
+  /** New (non-base) version; `files_from_version_id` copies that version's bundled files. 201 → the version. */
+  createSkillVersion(projectId: number, skillId: number, body: Record<string, unknown>): Promise<SkillVersion> {
+    return this.request<SkillVersion>("POST", `/api/v2/elitea_core/skill/prompt_lib/${projectId}/${skillId}`, { body });
+  }
+
+  setSkillDefaultVersion(projectId: number, skillId: number, versionId: number): Promise<EliteaSkillDetails> {
+    return this.request<EliteaSkillDetails>("PATCH", `/api/v2/elitea_core/skill_default_version/prompt_lib/${projectId}/${skillId}`, {
+      body: { version_id: versionId },
+    });
+  }
+
+  /** The whole skill (204), or one version with `versionId`. */
+  async deleteSkill(projectId: number, skillId: number, versionId?: number): Promise<void> {
+    await this.request("DELETE", `/api/v2/elitea_core/skill/prompt_lib/${projectId}/${skillId}`, {
+      query: { version_id: versionId },
+    });
+  }
+
+  /**
+   * Run one version alone and wait (sync): its instructions are the system prompt, no tools.
+   * EliteA holds the request open until the run ends; `signal` stops waiting (the run goes on).
+   */
+  async runSkill(
+    projectId: number,
+    skillId: number,
+    versionId: number,
+    body: { user_input: string; llm_settings?: Record<string, unknown> },
+    signal?: AbortSignal,
+  ): Promise<SkillRunResponse> {
+    const dispatcher = longWaitDispatcher();
+    const path = `/api/v2/elitea_core/skill_predict/prompt_lib/${projectId}/${skillId}/${versionId}`;
+    try {
+      const res = await this.send("POST", path, { body: { ...body, return_chat_history: true }, signal, dispatcher });
+      // A run that failed or timed out on EliteA is a 400 carrying the run (run_id, error): its outcome.
+      if (res.status === 400) {
+        const text = await res.text();
+        let run: unknown;
+        try {
+          run = JSON.parse(text);
+        } catch {
+          run = undefined;
+        }
+        if (run && typeof run === "object" && "run_id" in run) return run as SkillRunResponse;
+        return this.fail("POST", path, new Response(text, { status: 400, headers: res.headers }));
+      }
+      if (!res.ok) return this.fail("POST", path, res);
+      const text = await res.text();
+      return (text ? JSON.parse(text) : {}) as SkillRunResponse;
+    } finally {
+      void (dispatcher as { close?: () => Promise<void> } | undefined)?.close?.().catch(() => undefined);
+    }
   }
 
   /** Tags used in the project; the list API filters by tag id, not name. */

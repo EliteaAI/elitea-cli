@@ -46,6 +46,20 @@ import {
   showCommand as chatShowCommand,
 } from "./commands/chats.js";
 import { getCommand, versionsCommand } from "./commands/inspect.js";
+import {
+  RUN_HELP as SKILL_RUN_HELP,
+  SKILL_STATUSES,
+  createSkillCommand,
+  deleteSkillCommand,
+  editSkillCommand,
+  getSkillCommand,
+  listSkillsCommand,
+  runSkillCommand,
+  skillVersionCreateCommand,
+  skillVersionDefaultCommand,
+  skillVersionsCommand,
+  updateSkillCommand,
+} from "./commands/skills.js";
 import { runCommand } from "./commands/run.js";
 import { envAddCommand, envListCommand, envRemoveCommand, envUseCommand } from "./commands/env.js";
 import { launchCommand } from "./commands/launch.js";
@@ -490,6 +504,143 @@ runOptions(
   .action(async (query: string, input: string | undefined, opts) => {
     process.exitCode = await runCommand("pipeline", query, input, opts);
   });
+
+const skillCommon = (cmd: Command) => cmd.addOption(envOption()).option("-p, --project <id|name>", PROJECT_HELP);
+const SKILL_VERSION_HELP = "version name or id (default: the default version)";
+
+function skillListOptions(cmd: Command): Command {
+  return skillCommon(cmd)
+    .option("-s, --search <text>", "only skills whose name or description matches")
+    .option("--tag <name>", "only skills with this tag (repeatable: all must match)", collect)
+    .option("--status <status>", `only skills with a version in this status: ${SKILL_STATUSES.join(", ")} (repeatable)`, collect)
+    .option("--mine", "only skills where you authored a version")
+    .option("--limit <n>", "show at most n skills")
+    .option("-o, --output <format>", OUTPUT_HELP)
+    .option("--json", "same as -o json");
+}
+
+const skills = skillListOptions(
+  program.command("skills").description("List, inspect, run, create, change, version and delete EliteA skills (no subcommand: list)"),
+)
+  .enablePositionalOptions()
+  .argument("[subcommand]")
+  .allowExcessArguments()
+  .action((sub: string | undefined, opts) => {
+    if (sub !== undefined) {
+      const known = skills.commands.map((c) => c.name()).join(", ");
+      throw usageError(`Unknown command 'skills ${sub}'. Commands: ${known} — see \`elitea-cli skills --help\``);
+    }
+    return listSkillsCommand(opts);
+  });
+
+skillListOptions(skills.command("list").description("List the project's skills, newest first"))
+  .addHelpText("after", "\nColumns: ID NAME PUBLISHED TAGS DESCRIPTION.\n\nExamples:\n  elitea-cli skills list --mine\n  elitea-cli skills list --tag release --status published -o json")
+  .action(listSkillsCommand);
+
+skillCommon(skills.command("get").argument("[skill]", "skill id or name (interactive picker when omitted)").description("Show a skill and one of its versions"))
+  .option("--skill-version <name|id>", SKILL_VERSION_HELP)
+  .option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: the skill as EliteA returns it, plus cli: {default_version, skill}`)
+  .option("--json", "same as -o json")
+  .addHelpText("after", "\nExamples:\n  elitea-cli skills get release-notes\n  elitea-cli skills get release-notes -o yaml > release-notes.yaml")
+  .action(getSkillCommand);
+
+skillCommon(skills.command("versions").argument("[skill]", "skill id or name").description("List the versions of a skill"))
+  .option("-o, --output <format>", OUTPUT_HELP)
+  .option("--json", "same as -o json")
+  .addHelpText("after", "\nColumns: ID NAME STATUS DEFAULT AUTHOR CREATED; * marks the default version.")
+  .action(skillVersionsCommand);
+
+skillCommon(
+  skills
+    .command("run")
+    .argument("<skill>", "skill id or name")
+    .argument("[message]", "the input (or use -f)")
+    .description(`Run a skill once and print its answer. ${SKILL_RUN_HELP}`),
+)
+  .option("-f, --file <path>", "read the input from a file; - reads stdin")
+  .option("--skill-version <name|id>", SKILL_VERSION_HELP)
+  .option("--model <name>", "model for this run (see `elitea-cli models`; default: the version's run model, else the project default)")
+  .option("--timeout <minutes>", "stop waiting after this long, 1–240 (default: settings.timeout, else 30)")
+  .option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: {status, answer, skill, version, model, model_fallback}`)
+  .addHelpText(
+    "after",
+    `
+${SKILL_RUN_HELP}
+The run is saved to the skill's Run History in EliteA as an API run.
+
+Examples:
+  elitea-cli skills run release-notes -f diff.txt --model gpt-5-mini
+  git diff | elitea-cli skills run release-notes -f - -o json | jq -r .answer
+
+Exit codes: 0 finished, 1 the run failed, 2 bad usage, 3 not logged in, 4 forbidden,
+5 unknown skill or model, 7 limit or budget, 8 still running on EliteA (passed --timeout),
+130 Ctrl-C (stopped waiting; the run goes on).`,
+  )
+  .action(async (query: string, message: string | undefined, opts) => {
+    process.exitCode = await runSkillCommand(query, message, opts);
+  });
+
+skillCommon(skills.command("create").description("Create a skill from a JSON or YAML file"))
+  .option("-f, --file <path>", "the skill: {name, description, instructions, tags?, run_settings?} or EliteA's {name, description, versions}; - reads stdin")
+  .option("-o, --output <format>", WRITE_OUTPUT_HELP)
+  .addHelpText(
+    "after",
+    "\nThe skill gets one version, base. Skill names are lowercase letters, digits and hyphens.\n\nExamples:\n  elitea-cli skills create -f examples/skill.yaml\n  id=$(elitea-cli skills create -f release-notes.yaml -q)",
+  )
+  .action(createSkillCommand);
+
+skillCommon(
+  skills
+    .command("update")
+    .argument("<skill>", "skill id or name")
+    .description("Change a skill and one of its versions from a file (fields left out keep their value)"),
+)
+  .option("-f, --file <path>", "the skill as `skills get -o yaml` prints it; - reads stdin")
+  .option("--skill-version <name|id>", "version to change (default: the default version)")
+  .option("--dry-run", "print a diff of what would change and send nothing")
+  .option("-o, --output <format>", WRITE_OUTPUT_HELP)
+  .addHelpText(
+    "after",
+    "\ndescription changes the skill; version_details.instructions, tags and run_settings change the version.\n\nExamples:\n  elitea-cli skills get release-notes -o yaml > s.yaml   # edit s.yaml\n  elitea-cli skills update release-notes -f s.yaml --dry-run\n  elitea-cli skills update release-notes -f s.yaml",
+  )
+  .action(updateSkillCommand);
+
+skillCommon(skills.command("edit").argument("<skill>", "skill id or name").description("Edit a skill version as YAML in $VISUAL / $EDITOR"))
+  .option("--skill-version <name|id>", "version to edit (default: the default version)")
+  .option("-o, --output <format>", WRITE_OUTPUT_HELP)
+  // Not `.action(editSkillCommand)`: commander passes the Command as a third argument (`run`).
+  .action((query: string, opts) => editSkillCommand(query, opts));
+
+const skillVersion = skills.command("version").description("Create a version of a skill or set the default one");
+skillCommon(
+  skillVersion
+    .command("create")
+    .argument("<skill>", "skill id or name")
+    .argument("<name>", "name of the new version")
+    .description("Create a version as a copy of another one (instructions, tags, run settings and files)"),
+)
+  .option("--from <name|id>", "version to copy (default: the default version)")
+  .option("-o, --output <format>", WRITE_OUTPUT_HELP)
+  .addHelpText("after", "\nExample:\n  elitea-cli skills version create release-notes v2 --from base")
+  .action(skillVersionCreateCommand);
+skillCommon(
+  skillVersion
+    .command("default")
+    .argument("<skill>", "skill id or name")
+    .argument("<version>", "version name or id")
+    .description("Make a version the default one"),
+)
+  .option("-o, --output <format>", WRITE_OUTPUT_HELP)
+  .action(skillVersionDefaultCommand);
+
+skillCommon(skills.command("delete").argument("<skill>", "skill id or name").description("Delete a skill with all its versions, or one version"))
+  .option("--skill-version <name|id>", "delete only this version")
+  .option("-y, --yes", "don't ask for confirmation")
+  .addHelpText(
+    "after",
+    "\nA version attached to agents is refused: detach it in the EliteA UI first.\n\nExamples:\n  elitea-cli skills delete release-notes\n  elitea-cli skills delete release-notes --skill-version v1 --yes",
+  )
+  .action(deleteSkillCommand);
 
 const credentials = program
   .command("credentials")

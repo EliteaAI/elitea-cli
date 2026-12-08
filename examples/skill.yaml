@@ -1,0 +1,16 @@
+# elitea-cli skills create -f examples/skill.yaml
+# The short form: these top-level fields become the skill's one version, base.
+# Name: lowercase letters, digits and hyphens (no "claude" or "anthropic"), at most 64 characters.
+name: release-notes
+description: Writes release notes from a diff
+instructions: |
+  You write release notes for the change you are given.
+  Group the changes by feature, one bullet each, user-facing wording.
+  Leave out refactorings and test-only changes.
+tags: [release]
+# Model used when the skill runs alone (`skills run`); leave it out for the project's default.
+# A model_name must come from `elitea-cli models`.
+#   run_settings:
+#     llm_settings:
+#       model_name: gpt-5-mini
+#     ignore_project_context: false
