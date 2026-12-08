@@ -36,7 +36,8 @@ description: >-
   or pipeline and using its answer; creating, changing, versioning, validating or deleting
   EliteA agents and pipelines (from files or on request); EliteA credentials; and EliteA
   toolkits: listing, creating, changing, testing or deleting them and attaching them to agents;
-  EliteA chats: listing them, reading one, continuing one or deleting them.
+  EliteA chats: listing them, reading one, continuing one or deleting them; EliteA skills:
+  listing, showing, running, creating, changing, versioning or deleting them.
   Triggers: "which project are we in", "what agents do we have", "ask the … agent",
   "let the … agent do …", "run the … pipeline", "create an agent", "change the … agent's
   instructions/model", "new version of …", "validate this pipeline", "delete the … agent",
@@ -137,6 +138,32 @@ the id only. Each one asks the user for permission when you run it: that is expe
 - Exit 6 = EliteA refused the change: show its message. "Version is in use" → ask the user which
   version should take over and pass \`--replace-with <version>\`. "was changed on the server" →
   someone else saved it: get it again and redo the change.
+
+## Skills
+
+An EliteA skill is a named set of instructions (with versions) that agents can use; it has no
+model, toolkits or variables of its own. Reading needs no permission prompt:
+- \`elitea-cli skills list --json [--search <text>] [--tag <name>] [--status <s>] [--mine]\` →
+  \`[{id, name, description, tags, has_published_version, …}]\`, newest first.
+- \`elitea-cli skills get <skill> -o json [--skill-version <v>]\` → the skill, \`versions[]\` and
+  \`version_details\` (instructions, tags, run_settings, status); \`elitea-cli skills versions <skill> --json\`.
+
+**Run one skill alone** (only when the user asks): \`elitea-cli skills run <skill> "<input>" -o json
+[--model <name>]\` → \`{status, answer, skill, version, model, model_fallback}\`. Its instructions are
+the system prompt and **no tools are available**; the run shows in the skill's Run History. Exit 8 =
+still running on EliteA. Use a Bash timeout of 600000 ms; long input via \`-f -\` with a heredoc.
+
+**Change a skill**: never use \`skills edit\` (it needs a terminal). Instead
+\`elitea-cli skills get <skill> -o yaml > <file>\`, change only what the user asked for
+(\`description\`, or \`version_details.instructions\` / \`tags\` / \`run_settings\`), then
+\`elitea-cli skills update <skill> -f <file> --dry-run\`, show the user the diff, and run it again
+without \`--dry-run\`. A published version cannot change: \`skills version create <skill> <name>\`
+copies it (with its files), then change the new one.
+**Create**: \`elitea-cli skills create -f <file>\` with \`{name, description, instructions}\` (name:
+lowercase letters, digits and hyphens).
+**Delete**: only after the user confirmed this exact skill or version:
+\`elitea-cli skills delete <id> --yes [--skill-version <v>]\`. A version attached to agents is
+refused: the user detaches it in the EliteA UI first.
 
 ## Credentials
 
@@ -307,7 +334,7 @@ export function sessionContext(opts: { url: string; projectId: number; projectNa
     `You are running inside elitea-cli, connected to EliteA (${opts.url}).`,
     `${opts.userName ? `User: ${opts.userName}. ` : ""}Active EliteA project: ${project}.`,
     "The user's EliteA agents and pipelines live in this project and run on the EliteA server.",
-    "Use the `elitea` skill (the `elitea-cli` command) for anything about EliteA projects, agents, pipelines, chats, credentials or toolkits: running, creating, changing or deleting them.",
+    "Use the `elitea` skill (the `elitea-cli` command) for anything about EliteA projects, agents, pipelines, skills, chats, credentials or toolkits: running, creating, changing or deleting them.",
   ].join("\n");
 }
 
@@ -324,6 +351,10 @@ export const READ_COMMANDS = [
   "pipelines get",
   "pipelines versions",
   "pipelines validate",
+  "skills",
+  "skills list",
+  "skills get",
+  "skills versions",
   "toolkits list",
   "toolkits get",
   "toolkits types",
@@ -351,7 +382,7 @@ export const ASK_COMMANDS = [
   "env remove",
   "config set",
   "config unset",
-  ...["agents", "pipelines"].flatMap((r) =>
+  ...["agents", "pipelines", "skills"].flatMap((r) =>
     ["run", "create", "update", "edit", "delete", "version create", "version default"].map((v) => `${r} ${v}`),
   ),
   "agents chat",
@@ -367,6 +398,6 @@ export const ASK_COMMANDS = [
  * Anything not allowed prompts in Claude Code's default mode; ASK_COMMANDS prompt in every mode.
  */
 export const ELITEA_PERMISSIONS = {
-  allow: READ_COMMANDS.flatMap((c) => (c === "agents" ? ["Bash(elitea-cli agents)"] : [`Bash(elitea-cli ${c})`, `Bash(elitea-cli ${c}:*)`])),
+  allow: READ_COMMANDS.flatMap((c) => (c === "agents" || c === "skills" ? [`Bash(elitea-cli ${c})`] : [`Bash(elitea-cli ${c})`, `Bash(elitea-cli ${c}:*)`])),
   ask: ASK_COMMANDS.map((c) => `Bash(elitea-cli ${c}:*)`),
 };

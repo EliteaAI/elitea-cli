@@ -310,6 +310,9 @@ describe("files (AC-2, AC-5)", () => {
     const version = (pipeline.versions as Array<Record<string, unknown>>)[0]!;
     expect(version.agent_type).toBe("pipeline");
     expect(String(version.instructions)).toMatch(/^entry_point: draft\n/);
+    const { skillCreateBody } = await import("../src/skillsCore.js");
+    const skill = skillCreateBody(parseDocument(await readFile("examples/skill.yaml", "utf8"), "skill.yaml"), "skill.yaml");
+    expect(skill).toMatchObject({ name: "release-notes", description: expect.any(String), versions: [{ name: "base", tags: [{ name: "release" }] }] });
   });
 
   it("pipelines create sets agent_type pipeline when the file has none, refuses another type", () => {

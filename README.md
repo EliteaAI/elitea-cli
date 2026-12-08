@@ -57,6 +57,10 @@ You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-c
 | `elitea-cli pipelines run <pipeline> [input]` | Run a pipeline once and print its output |
 | `elitea-cli pipelines create\|update\|edit\|version\|delete` | The same as for agents, on pipelines (and `--yaml` for the pipeline YAML only) |
 | `elitea-cli pipelines validate -f <file>` | Check pipeline YAML on EliteA without saving it |
+| `elitea-cli skills` / `skills list` | List skills in the project |
+| `elitea-cli skills get\|versions <skill>` | Show a skill and one version, or list its versions |
+| `elitea-cli skills run <skill> [message]` | Run a skill alone once (no tools) and print its answer |
+| `elitea-cli skills create\|update\|edit\|version\|delete` | The same as for agents, on skills |
 | `elitea-cli credentials types\|list\|get` | Credential types and their fields; saved credentials, secrets as `****` |
 | `elitea-cli credentials create\|update -f <file>` | Create or change a credential; secrets only via `--secret` / `--secret-env` |
 | `elitea-cli credentials test\|delete <credential>` | Check a credential's connection, or delete it |
@@ -452,6 +456,107 @@ WARN draft.llm_settings.model_name [llm_no_model]: LLM node 'draft' has no model
 ```
 
 Exit code: 0 when valid (warnings allowed), 6 when not.
+
+## Skills
+
+A skill is a named, versioned set of instructions that agents use. It has no model, toolkits or
+variables of its own; a version's `run_settings` only matter when the skill runs alone.
+`skills …` work like the matching `agents …` commands. Skills are named the same way as agents
+([Naming an agent or pipeline](#naming-an-agent-or-pipeline)): an id, the exact name, any case, or a
+unique part. `--skill-version <name|id>` picks a version (default: the default version).
+Example file: [examples/skill.yaml](examples/skill.yaml).
+
+```sh
+elitea-cli skills list --mine
+elitea-cli skills get release-notes -o yaml > release-notes.yaml   # edit instructions
+elitea-cli skills update release-notes -f release-notes.yaml --dry-run
+elitea-cli skills run release-notes -f diff.txt --model gpt-5-mini
+```
+
+### `skills` / `skills list`
+
+Lists the project's skills, newest first, all pages. Columns: `ID NAME PUBLISHED TAGS DESCRIPTION`
+(`PUBLISHED` = yes when a version is published). None → `No skills found` on stderr, `[]` in JSON.
+
+| Option | Meaning |
+|---|---|
+| `-s, --search <text>` | Only skills whose name or description matches |
+| `--tag <name>` | Only skills with this tag. Repeatable: all must match. An unknown tag exits 5 |
+| `--status <status>` | Only skills with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`, `embedded`. Repeatable |
+| `--mine` | Only skills where you authored a version |
+| `--limit <n>` | Show at most n skills |
+
+### `skills get <skill>` / `skills versions <skill>`
+
+`get` shows the skill (name, id, description), one version (name, id, status, author, created), the
+default version, the run model (`project default` when none is set; `Project context: ignored` when
+the version leaves it out), its tags and the first 20 lines of the instructions. `-o json|yaml`
+prints the object EliteA returns (`versions`, `version_details`, `default_version_id`) plus
+`cli: {default_version, skill}`. `versions` lists `ID NAME STATUS DEFAULT AUTHOR CREATED`; `*` marks
+the default version.
+
+### `skills run <skill> [message]`
+
+**Runs the skill alone: its instructions are the system prompt; no tools are available.** The run
+is saved to the skill's Run History in EliteA as an API run by you.
+
+| Option | Meaning |
+|---|---|
+| `[message]` / `-f, --file <path>` | The input: as an argument, from a file, or from stdin with `-f -`. Required, must not be empty |
+| `--skill-version <name\|id>` | Version to run (default: the default version) |
+| `--model <name>` | A model from `elitea-cli models`; else the version's run model, else the project default. A model not in the project exits 5 and nothing is sent. When EliteA ran another model, stderr says `Model '<name>' was not available; the project default ran` |
+| `--timeout <minutes>` | Stop waiting after this long, 1–240 (default: `ELITEA_CLI_TIMEOUT`, then `config set timeout`, else 30). Then `The skill is still running on EliteA; see its Run History`, exit 8; the run goes on |
+| `-o json\|yaml` | `{status, answer, skill, version, model, model_fallback}` |
+
+### Skills as files: `create`, `update`, `edit`
+
+```sh
+elitea-cli skills create -f examples/skill.yaml          # Created skill 'release-notes' (41), version base (52)
+elitea-cli skills get release-notes -o yaml > s.yaml      # edit s.yaml
+elitea-cli skills update release-notes -f s.yaml --dry-run
+elitea-cli skills update release-notes -f s.yaml          # Updated release-notes/base
+elitea-cli skills edit release-notes                      # the version as YAML in $VISUAL / $EDITOR
+```
+
+- **create** takes the short form `{name, description, instructions, tags?, run_settings?}`, EliteA's
+  own create body `{name, description, versions: [{name: base, instructions, tags, run_settings}]}`,
+  or the file `skills get -o yaml` prints (`version_details` becomes the base version). A file with
+  both `versions` and top-level `instructions` exits 2. A name that breaks EliteA's rule (lowercase
+  letters, digits and hyphens) gets EliteA's text, exit 6. A name another skill has is allowed: the
+  skill is created with `Note: another skill is named '<name>' (<id>)` on stderr.
+- **update** takes the file `skills get -o json|yaml` prints. `description` changes the skill;
+  `version_details.instructions`, `tags` and `run_settings` change the version (`run_settings: null`
+  clears them). Server fields (`id`, `status`, `author`, `created_at`, `cli`, …) are ignored, only
+  changed fields are sent, and fields the file leaves out keep their value. `--dry-run` prints a
+  unified diff and sends nothing. A file of another version exits 6 (`update does not rename
+  versions`). A published version gets EliteA's text and `Create a new version with elitea-cli skills
+  version create`, exit 6. When the description and the version both change, the description is saved
+  first; if EliteA then refuses the version, you get `Saved the description; the version was not
+  saved: <reason>`, exit 6, and running it again saves the rest.
+- Before saving, the version is read again. If its instructions, tags or run settings changed since
+  the file was read, you are asked `<skill>/<version> was changed on the server since you opened it.
+  Overwrite?`. Outside a terminal, or on no, nothing is sent (exit 6); `--yes` overwrites.
+- **edit** opens description, instructions, tags and run settings in a 0600 temp file and saves by
+  the same rules; a refusal asks `Edit again?`. It needs a terminal: in scripts use `update -f`.
+
+### `skills version create|default` / `skills delete`
+
+```sh
+elitea-cli skills version create release-notes v2 --from base   # a copy, with its files
+elitea-cli skills version default release-notes v2              # `skills versions` marks it *
+elitea-cli skills delete release-notes                          # the skill and all its versions
+elitea-cli skills delete release-notes --skill-version v1 --yes # one version
+```
+
+`version create` copies the instructions, tags, run settings and files of `--from` (default: the
+default version); `base` or an existing name gets EliteA's text, exit 6. `delete` asks first
+(`--yes` skips it). EliteA refuses to delete a skill with a published version, the only version of a
+skill (the CLI adds `To delete the whole skill: elitea-cli skills delete <skill>`), a published
+version (`Unpublish it first`) and a version attached to agents: detach it from those agents in the
+EliteA UI first. After deleting the default version the CLI prints the new default.
+
+A viewer can list, get and show versions; the other commands are refused with exit 4. A scoped
+token needs `run` for `skills run` and `build` for the commands that change something.
 
 ## Credentials
 

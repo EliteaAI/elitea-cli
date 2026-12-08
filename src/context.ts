@@ -48,9 +48,9 @@ export function colorEnabled(): boolean {
   return ctx.color && !process.env.NO_COLOR && ctx.settings.color !== "never";
 }
 
-const RUN_COMMANDS = ["agents run", "agents chat", "pipelines run", "chats send", "toolkits test", "credentials test"];
+const RUN_COMMANDS = ["agents run", "agents chat", "pipelines run", "skills run", "chats send", "toolkits test", "credentials test"];
 const BUILD_COMMANDS = [
-  ...["agents", "pipelines"].flatMap((r) => ["create", "update", "edit", "delete", "version create", "version default"].map((v) => `${r} ${v}`)),
+  ...["agents", "pipelines", "skills"].flatMap((r) => ["create", "update", "edit", "delete", "version create", "version default"].map((v) => `${r} ${v}`)),
   "agents toolkits add",
   "agents toolkits remove",
   ...["toolkits", "credentials"].flatMap((r) => ["create", "update", "delete"].map((v) => `${r} ${v}`)),

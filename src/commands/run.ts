@@ -37,7 +37,7 @@ export function parseTimeout(flag: string | undefined, configured: unknown): num
 
 /** The message: the argument, or `-f file` / `-f -` (stdin). */
 export async function readInput(
-  kind: ItemKind,
+  kind: ItemKind | "skill",
   message: string | undefined,
   file: string | undefined,
   read: { file: (p: string) => Promise<string>; stdin: () => Promise<string> } = {

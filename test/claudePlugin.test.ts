@@ -75,6 +75,28 @@ describe("claude plugin", () => {
     expect(skill).toContain("only after the user confirmed");
   });
 
+  it("skills: reads run unasked, runs and writes ask, and the skill text teaches get → update --dry-run (#7932 AC-27, AC-27a)", () => {
+    const { allow, ask } = ELITEA_PERMISSIONS;
+    for (const read of ["skills list", "skills get", "skills versions"]) expect(allow).toContain(`Bash(elitea-cli ${read}:*)`);
+    // Bare `skills` lists; `skills:*` would also let `skills --json delete 1` through.
+    expect(allow).toContain("Bash(elitea-cli skills)");
+    expect(allow).not.toContain("Bash(elitea-cli skills:*)");
+    for (const write of ["run", "create", "update", "edit", "delete", "version create", "version default"]) {
+      expect(ask).toContain(`Bash(elitea-cli skills ${write}:*)`);
+    }
+    const skill = pluginFiles()["skills/elitea/SKILL.md"]!;
+    expect(skill).toContain("## Skills");
+    for (const text of [
+      "elitea-cli skills get <skill> -o yaml > <file>",
+      "elitea-cli skills update <skill> -f <file> --dry-run",
+      "elitea-cli skills run <skill>",
+      "no tools are available",
+      "never use `skills edit`",
+    ]) {
+      expect(skill).toContain(text);
+    }
+  });
+
   it("runs only read commands without a prompt and asks before any run or change (AC-23)", () => {
     const { allow, ask } = ELITEA_PERMISSIONS;
     expect(allow).toContain("Bash(elitea-cli agents)");
@@ -82,7 +104,7 @@ describe("claude plugin", () => {
     expect(allow).toContain("Bash(elitea-cli pipelines get:*)");
     expect(allow).toContain("Bash(elitea-cli env list:*)");
     // No resource-wide prefix: `agents:*` would also allow agents delete/create/run.
-    for (const broad of ["agents", "pipelines", "toolkits", "credentials", "chats", "env", "config", "api"]) {
+    for (const broad of ["agents", "pipelines", "skills", "toolkits", "credentials", "chats", "env", "config", "api"]) {
       expect(allow).not.toContain(`Bash(elitea-cli ${broad}:*)`);
     }
     for (const cmd of ["agents run", "agents chat", "agents delete", "agents create", "pipelines run", "api", "env remove", "chats send"]) {
@@ -115,7 +137,7 @@ describe("sessionContext", () => {
         "You are running inside elitea-cli, connected to EliteA (https://next.elitea.ai).",
         "User: Jo Doe. Active EliteA project: Personal (id 12321).",
         "The user's EliteA agents and pipelines live in this project and run on the EliteA server.",
-        "Use the `elitea` skill (the `elitea-cli` command) for anything about EliteA projects, agents, pipelines, chats, credentials or toolkits: running, creating, changing or deleting them.",
+        "Use the `elitea` skill (the `elitea-cli` command) for anything about EliteA projects, agents, pipelines, skills, chats, credentials or toolkits: running, creating, changing or deleting them.",
       ].join("\n"),
     );
   });
