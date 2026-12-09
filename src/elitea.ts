@@ -376,6 +376,8 @@ export interface RequestOptions {
   /** Added to the path's query string. */
   query?: Record<string, string | number | boolean | undefined>;
   headers?: Record<string, string>;
+  /** The response body is a file: --debug logs only its status and length, never reads it. */
+  binary?: boolean;
 }
 
 export interface ListAgentsOptions {
@@ -454,6 +456,11 @@ export class EliteaClient {
       const reason = ((err as Error).cause as Error | undefined)?.message ?? (err as Error).message;
       if (isDebug()) console.error(`${method} ${redactPath(url, ctx.secretKeys)} → network error (${Date.now() - started} ms)`);
       throw new EliteaError(`Cannot reach ${this.baseUrl}: ${reason}`, 0);
+    }
+    if (isDebug() && opts.binary && res.ok) {
+      console.error(`${method} ${redactPath(url, ctx.secretKeys)} → ${res.status} (${Date.now() - started} ms)`);
+      console.error(`  response: (file, ${res.headers.get("content-length") ?? "unknown"} bytes)`);
+      return res;
     }
     if (isDebug()) return this.logExchange(method, url, typeof body === "string" ? body : opts.form ? "(multipart form)" : "", res, started);
     return res;
@@ -969,6 +976,115 @@ export class EliteaClient {
       query: { limit: page.limit, offset: page.offset || undefined },
     });
   }
+
+  // -------------------------------------------------------------------------------------------
+  // Artifacts (artifacts plugin, api/v2). Query values that the platform unquotes a second time
+  // (`filename`, `old_name`, `new_name`) are encoded once more here, so a name reaches it as typed.
+  // -------------------------------------------------------------------------------------------
+
+  /** Buckets, sorted by name; the platform-managed skill-files bucket is never listed. */
+  async listBuckets(projectId: number, opts: { withSize?: boolean } = {}): Promise<Bucket[]> {
+    const page = await this.request<{ total: number; rows: Bucket[] }>("GET", `/api/v2/artifacts/buckets/default/${projectId}`, {
+      query: { with_size: opts.withSize === false ? "false" : undefined },
+    });
+    return page.rows ?? [];
+  }
+
+  /** 200 `{message, id, name}`: `name` is the stored name (lower case, `_` and spaces removed). */
+  createBucket(projectId: number, name: string, retention?: Retention): Promise<{ message?: string; id?: string; name?: string }> {
+    return this.request("POST", `/api/v2/artifacts/buckets/default/${projectId}`, { body: { name, ...retention } });
+  }
+
+  /** New retention; an unknown bucket is not refused (check it first). */
+  async setBucketRetention(projectId: number, name: string, retention: Retention): Promise<void> {
+    await this.request("PUT", `/api/v2/artifacts/buckets/default/${projectId}`, { body: { name, ...retention } });
+  }
+
+  /**
+   * The bucket and all its files, through the files route without names: unlike the buckets
+   * route it checks the user's bucket-level write permission and the platform-managed buckets.
+   */
+  async deleteBucket(projectId: number, bucket: string): Promise<void> {
+    await this.request("DELETE", `/api/v2/artifacts/artifacts/default/${projectId}/${encodeURIComponent(bucket)}`);
+  }
+
+  /** Every file of a bucket (no paging); an unknown bucket is 400 on most storage engines. */
+  async listArtifacts(projectId: number, bucket: string): Promise<ArtifactList> {
+    return this.request<ArtifactList>("GET", `/api/v2/artifacts/artifacts/default/${projectId}/${encodeURIComponent(bucket)}`);
+  }
+
+  /** One multipart file. The bucket must exist: the platform would create it without a retention. */
+  uploadArtifact(projectId: number, bucket: string, file: Blob, filename: string, opts: { overwrite: boolean }): Promise<UploadedArtifact> {
+    const form = new FormData();
+    form.append("file", file, filename);
+    return this.request<UploadedArtifact>("POST", `/api/v2/artifacts/artifacts/default/${projectId}/${encodeURIComponent(bucket)}`, {
+      form,
+      query: { overwrite: opts.overwrite ? "true" : "false" },
+      dispatcher: longWaitDispatcher(),
+    });
+  }
+
+  /** The file as a streaming response (2xx only); a missing file is 400 "File was not found". */
+  async downloadArtifact(projectId: number, bucket: string, name: string, signal?: AbortSignal): Promise<Response> {
+    const path = `/api/v2/artifacts/artifact/default/${projectId}/${encodeURIComponent(bucket)}/${name.split("/").map(encodeURIComponent).join("/")}`;
+    const res = await this.send("GET", path, { binary: true, dispatcher: longWaitDispatcher(), ...(signal ? { signal } : {}) });
+    if (res.ok) return res;
+    return this.fail("GET", path, res);
+  }
+
+  /** One file; a missing one is not refused on every engine (check the list first). */
+  async deleteArtifact(projectId: number, bucket: string, name: string): Promise<void> {
+    await this.request("DELETE", `/api/v2/artifacts/artifact/default/${projectId}/${encodeURIComponent(bucket)}`, {
+      query: { filename: encodeURIComponent(name) },
+    });
+  }
+
+  /** Same folder only. 400 bad name, 404 no source, 409 the new name exists. */
+  async renameArtifact(projectId: number, bucket: string, oldName: string, newName: string): Promise<void> {
+    await this.request("PUT", `/api/v2/artifacts/artifact/default/${projectId}/${encodeURIComponent(bucket)}`, {
+      query: { old_name: encodeURIComponent(oldName), new_name: encodeURIComponent(newName) },
+    });
+  }
+}
+
+/** `expiration_measure` + `expiration_value` of the buckets API. */
+export interface Retention {
+  expiration_measure: "days" | "weeks" | "months" | "years";
+  expiration_value: number;
+}
+
+/** A bucket row: `size` is the platform's human string, stored and recalculated (not live). */
+export interface Bucket {
+  name: string;
+  tags?: Record<string, string>;
+  id?: string;
+  size?: string;
+  /** null: not measured yet. */
+  size_updated_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ArtifactFile {
+  name: string;
+  /** The platform's human string ("2K", "1.2M"). */
+  size?: string;
+  modified?: string;
+  [key: string]: unknown;
+}
+
+export interface ArtifactList {
+  retention_policy?: Retention | null;
+  total?: number;
+  rows: ArtifactFile[];
+}
+
+export interface UploadedArtifact {
+  message?: string;
+  filepath?: string;
+  bucket?: string;
+  filename?: string;
+  size?: string;
+  [key: string]: unknown;
 }
 
 /** EliteA sends an invalid token to its login page instead of answering 401. */

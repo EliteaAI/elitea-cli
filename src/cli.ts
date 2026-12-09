@@ -1,5 +1,16 @@
 import { Command, CommanderError, Option } from "commander";
 import { apiCommand } from "./commands/api.js";
+import {
+  bucketsCreateCommand,
+  bucketsDeleteCommand,
+  bucketsListCommand,
+  bucketsRetentionCommand,
+  downloadCommand,
+  lsCommand,
+  mvCommand,
+  rmCommand,
+  uploadCommand,
+} from "./commands/artifacts.js";
 import { SHELLS, completionScript } from "./commands/completion.js";
 import { configGetCommand, configListCommand, configSetCommand, configUnsetCommand } from "./commands/settings.js";
 import { loadConfig } from "./config.js";
@@ -881,6 +892,141 @@ chatCommon(chats.command("delete").argument("<id...>", "numeric chat ids").descr
   .action(async (ids: string[], opts) => {
     process.exitCode = await chatDeleteCommand(ids, opts);
   });
+
+const artifacts = program
+  .command("artifacts")
+  .description("Manage artifact buckets and their files: list, create, delete; upload, download, rename, delete files")
+  .addOption(envOption())
+  .enablePositionalOptions();
+
+const artifactCommon = (cmd: Command) => cmd.addOption(envOption()).option("-p, --project <id|name>", PROJECT_HELP);
+const artifactOutput = (cmd: Command, shape: string) =>
+  cmd.option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: ${shape}`).option("--json", "same as -o json");
+const RETENTION_FORMAT = "a number and d, w, m or y: 30d, 2w, 6m, 1y";
+
+const buckets = artifactOutput(
+  artifactCommon(
+    artifacts.command("buckets").description("List, create and delete buckets, or change how long their files are kept (no subcommand: list)"),
+  ),
+  "the platform's rows",
+)
+  .enablePositionalOptions()
+  .argument("[subcommand]")
+  .allowExcessArguments()
+  .action((sub: string | undefined, opts) => {
+    if (sub !== undefined) {
+      const known = buckets.commands.map((c) => c.name()).join(", ");
+      throw usageError(`Unknown command 'artifacts buckets ${sub}'. Commands: ${known} — see \`elitea-cli artifacts buckets --help\``);
+    }
+    return bucketsListCommand(opts);
+  });
+
+artifactOutput(artifactCommon(buckets.command("list").description("List the project's buckets")), "the platform's rows [{name, size, tags, size_updated_at, …}]")
+  .addHelpText(
+    "after",
+    "\nColumns: NAME SIZE (as the platform stores it) EXPIRES SIZE UPDATED (— = not measured yet).\nSizes are recalculated by the platform, not live: a new bucket shows 0.\n\nExamples:\n  elitea-cli artifacts buckets list\n  elitea-cli artifacts buckets list -o json",
+  )
+  .action(bucketsListCommand);
+
+artifactOutput(artifactCommon(buckets.command("create").argument("<name>", "lower case letters, digits and hyphens, starting with a letter").description("Create a bucket")), "{name, id, retention}")
+  .option("--retention <period>", `how long files are kept (${RETENTION_FORMAT}; default 1y)`)
+  .addHelpText("after", "\nExamples:\n  elitea-cli artifacts buckets create test-data --retention 30d\n  elitea-cli artifacts buckets create reports")
+  .action(bucketsCreateCommand);
+
+artifactOutput(
+  artifactCommon(
+    buckets
+      .command("retention")
+      .argument("<bucket>", "bucket name")
+      .argument("<period>", RETENTION_FORMAT)
+      .description("Change how long a bucket's files are kept"),
+  ),
+  "{name, retention}",
+)
+  .addHelpText("after", "\nFiles older than the period are deleted by the platform.\n\nExample:\n  elitea-cli artifacts buckets retention test-data 3m")
+  .action(bucketsRetentionCommand);
+
+artifactCommon(buckets.command("delete").argument("<bucket>", "bucket name").description("Delete a bucket and all its files"))
+  .option("-y, --yes", "don't ask for confirmation")
+  .addHelpText("after", "\nAsks first, with the number of files; --yes skips the question.\n\nExample:\n  elitea-cli artifacts buckets delete test-data --yes")
+  .action(async (bucket: string, opts) => {
+    process.exitCode = await bucketsDeleteCommand(bucket, opts);
+  });
+
+artifactOutput(artifactCommon(artifacts.command("ls").argument("<bucket>", "bucket name").description("List the files of a bucket, sorted by name")), "the platform's rows [{name, size, modified}]")
+  .addHelpText("after", "\nExamples:\n  elitea-cli artifacts ls test-data\n  elitea-cli artifacts ls test-data -o json | jq -r '.[].name'")
+  .action(lsCommand);
+
+artifactOutput(
+  artifactCommon(
+    artifacts
+      .command("upload")
+      .argument("<bucket>", "bucket name")
+      .argument("<file...>", "local files; each is stored under its base name")
+      .description("Upload files to a bucket"),
+  ),
+  "[{name, status, size?, error?}]",
+)
+  .option("--overwrite", "replace files that already exist in the bucket, without asking")
+  .option("--create", "create the bucket (retention 1y) when it does not exist")
+  .addHelpText(
+    "after",
+    "\nAn existing file is not replaced unless --overwrite: a terminal asks, a script fails (exit 6).\nSeveral files are uploaded one by one; a failure does not stop the others. Exit 0 when all\nwere uploaded, else the exit code of the first failure. Folders are not uploaded.\n\nExamples:\n  elitea-cli artifacts upload test-data cases/*.json\n  elitea-cli artifacts upload test-data report.pdf --overwrite\n  elitea-cli artifacts upload new-bucket data.csv --create",
+  )
+  .action(async (bucket: string, paths: string[], opts) => {
+    process.exitCode = await uploadCommand(bucket, paths, opts);
+  });
+
+artifactOutput(
+  artifactCommon(
+    artifacts
+      .command("download")
+      .argument("<bucket>", "bucket name")
+      .argument("<name>", "file name in the bucket")
+      .description("Download a file, byte for byte"),
+  ),
+  "{bucket, name, path, bytes}",
+)
+  .option("-O, --out <path>", "write to this file or folder; - writes to stdout (default: ./<name>)")
+  .option("--force", "replace an existing local file")
+  .addHelpText(
+    "after",
+    "\nExamples:\n  elitea-cli artifacts download test-data report.md\n  elitea-cli artifacts download test-data report.md -O ./out/report.md\n  elitea-cli artifacts download test-data data.json -O - | jq .",
+  )
+  .action(downloadCommand);
+
+artifactOutput(
+  artifactCommon(
+    artifacts
+      .command("rm")
+      .argument("<bucket>", "bucket name")
+      .argument("[name...]", "file names in the bucket (at least one)")
+      .description("Delete files from a bucket (never the bucket itself)"),
+  ),
+  "[{name, status, error?}]",
+)
+  .option("-y, --yes", "don't ask for confirmation")
+  .addHelpText(
+    "after",
+    "\nNames not in the bucket fail (exit 5); the others are deleted. To delete a bucket, use\n`artifacts buckets delete`.\n\nExamples:\n  elitea-cli artifacts rm test-data report.md\n  elitea-cli artifacts rm test-data a.json b.json --yes",
+  )
+  .action(async (bucket: string, names: string[], opts) => {
+    process.exitCode = await rmCommand(bucket, names, opts);
+  });
+
+artifactOutput(
+  artifactCommon(
+    artifacts
+      .command("mv")
+      .argument("<bucket>", "bucket name")
+      .argument("<old>", "current file name")
+      .argument("<new>", "new file name (same folder)")
+      .description("Rename a file in a bucket"),
+  ),
+  "{bucket, old_name, new_name}",
+)
+  .addHelpText("after", "\nExample:\n  elitea-cli artifacts mv test-data draft.md report.md")
+  .action(mvCommand);
 
 program
   .command("launch")

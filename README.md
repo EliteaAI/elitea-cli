@@ -74,6 +74,8 @@ You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-c
 | `elitea-cli chats show <id>` | A chat's messages, oldest first, in full |
 | `elitea-cli chats send <id> [message]` | Send a message to an existing chat, as `agents run` does |
 | `elitea-cli chats delete <id>…` | Delete chats |
+| `elitea-cli artifacts buckets list\|create\|retention\|delete` | Artifact buckets: list, create, change retention, delete with their files |
+| `elitea-cli artifacts ls\|upload\|download\|rm\|mv <bucket> …` | Files in a bucket: list, upload, download byte for byte, delete, rename |
 | `elitea-cli launch claude\|codex` | Start Claude Code or Codex with EliteA as the model provider (`--check`: test the setup) |
 | `elitea-cli api <METHOD> <path>` | Call any EliteA API endpoint with the stored token |
 | `elitea-cli config list\|get\|set\|unset` | Show and change CLI settings (output, color, timeout) |
@@ -760,6 +762,74 @@ is required without a terminal. Several ids are asked about once; a failure on o
 the others, and the summary prints `Deleted: …` and `Failed: <id> (<reason>)`. Exit 0 when all
 were deleted, else the code of the first failure. Only the chat's author (or a project admin) may
 delete it: others get 403, exit 4.
+
+## Artifacts
+
+Buckets hold the project's files: test data for agents, the reports and outputs they write. Agents
+read and write them through the artifact toolkit; the web UI shows them under Artifacts. Bucket
+and file names are exact (no partial matches). `-p <project>` works as everywhere.
+
+```sh
+elitea-cli artifacts buckets create test-data --retention 30d
+elitea-cli artifacts upload test-data cases/*.json
+elitea-cli artifacts ls test-data
+elitea-cli artifacts download test-data report.md -O ./out/report.md
+elitea-cli artifacts rm test-data old.json --yes
+```
+
+| Command | What it does |
+|---|---|
+| `artifacts buckets` / `buckets list` | `NAME SIZE EXPIRES SIZE UPDATED` |
+| `artifacts buckets create <name> [--retention <period>]` | Create a bucket (default retention 1 year) |
+| `artifacts buckets retention <bucket> <period>` | Change how long its files are kept |
+| `artifacts buckets delete <bucket>` | Delete a bucket **and all its files** |
+| `artifacts ls <bucket>` | `NAME SIZE MODIFIED`, sorted by name |
+| `artifacts upload <bucket> <file>…` | Upload files under their base names |
+| `artifacts download <bucket> <name> [-O <path>\|-]` | Download a file byte for byte |
+| `artifacts rm <bucket> <name>…` | Delete files (never the bucket) |
+| `artifacts mv <bucket> <old> <new>` | Rename a file (same folder) |
+
+- **Retention**: a whole number and a unit, `d`, `w`, `m` or `y`: `30d`, `2w`, `6m`, `1y`. Anything
+  else (`10x`, `0d`) → `Retention must be a number followed by d, w, m or y`, exit 2, nothing sent.
+  Files older than the period are deleted by EliteA; it warns one day before. A period above the
+  project's data retention limit → EliteA's `The data retention limit allowed in the project has
+  been exceeded`, exit 4.
+- **Bucket names**: EliteA lower-cases the name and removes `_` and spaces, then it must be lower
+  case letters, digits and hyphens starting with a letter; `create` prints the name it stored.
+  Sizes are EliteA's own strings, stored and recalculated by EliteA, not live: a new bucket shows
+  `0B` and `SIZE UPDATED` is `—` until it is measured.
+- **Overwriting**: `upload` never replaces an existing file by default. In a terminal it asks
+  `<name> already exists in <bucket>. Replace it?`; in a script it fails with `<name> already exists
+  in <bucket>; use --overwrite` (exit 6). `--overwrite` replaces without asking. Several files are
+  uploaded one by one: a failure does not stop the others, the summary prints `Uploaded: …` and
+  `Failed: <name> (<reason>)`, and the exit code is that of the first failure (0 when all
+  succeeded). Folders are not uploaded (`<path> is not a file`, exit 2).
+- **Missing buckets**: `upload` to a bucket that does not exist fails (`Bucket '<name>' not
+  found`, exit 5) unless `--create`, which creates it with the 1-year retention first.
+- **Download**: saves to `./<name>`, or to `-O <file>`, or into `-O <folder>/`; `-O -` writes to
+  stdout. The file is streamed to a temporary file next to the target and renamed when complete, so
+  a failed or cancelled download leaves nothing behind. An existing local file → exit 6 unless
+  `--force`. A file that is not in the bucket → `<name> not found in <bucket>`, exit 5.
+- **Deleting**: `rm` and `buckets delete` ask first (`Delete 2 files from <bucket>?`, `Delete
+  bucket '<name>' and its N files?`); `--yes` skips the question and is required without a
+  terminal. `rm` needs at least one file name: `rm <bucket>` alone exits 2 and sends nothing,
+  because EliteA's delete without names removes the whole bucket. Names that are not in the bucket
+  fail with exit 5; the others are deleted.
+- **Limits**: one file is at most 150 MB by default (a project may have another limit): above it,
+  EliteA's `File exceeds the N MB limit`, exit 6. A proxy in front of EliteA may refuse earlier:
+  `The file exceeds the server's upload limit (HTTP 413)`. Each upload holds the file in memory
+  once; downloads are streamed.
+- **Roles**: what a role may do is EliteA's project setting (`configuration.artifacts.artifacts.view|create|edit|delete`);
+  a command your role lacks → EliteA's 403, exit 4. A viewer can always `buckets list`, `ls` and
+  `download`. A bucket where your S3 credential is read-only → `You have read-only permission for
+  this bucket`, exit 4. With a scoped token, writes need the `build` operation.
+- **Special buckets**: `skill-files` belongs to the platform: it is not listed, and writing to it
+  → `This bucket is managed by the platform`, exit 4. The `attachments` bucket holds chat
+  attachments: it is listed and readable, and a change to it first prints `Warning: This is the
+  chat attachments bucket; files here belong to conversations`. A project that renamed its
+  attachments bucket (secret `default_attachment_bucket`) gets no warning: the CLI cannot read it.
+- File names with `%` are sent as typed (EliteA decodes the names in its query parameters twice;
+  the CLI encodes them twice).
 
 ## Running agents and pipelines from scripts
 
