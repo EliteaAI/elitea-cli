@@ -54,6 +54,8 @@ const BUILD_COMMANDS = [
   "agents toolkits add",
   "agents toolkits remove",
   ...["toolkits", "credentials"].flatMap((r) => ["create", "update", "delete"].map((v) => `${r} ${v}`)),
+  // Artifact writes are `build` for scoped tokens (no artifacts route is named in token_scope.py).
+  ...["buckets create", "buckets retention", "buckets delete", "upload", "rm", "mv"].map((v) => `artifacts ${v}`),
 ];
 
 /** The scoped-token operation for a command path like "agents run" (AC-9 table). */
