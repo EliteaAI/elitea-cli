@@ -147,6 +147,32 @@ export interface EliteaSkillDetails {
   [key: string]: unknown;
 }
 
+/** One file of a skill version (`skill_files`); SKILL.md is the instructions and never one. */
+export interface SkillFile {
+  path: string;
+  size: number;
+  sha256: string;
+  content_type?: string;
+  is_text?: boolean;
+}
+
+/** A skill attached to an agent version (`application_skills`). */
+export interface AttachedSkill {
+  name: string;
+  skill_id?: number;
+  version_id?: number;
+  version_name?: string;
+  [key: string]: unknown;
+}
+
+/** `skills_limits`: admin-configurable caps. */
+export interface SkillLimits {
+  max_skills_per_agent?: number;
+  max_file_bytes?: number;
+  max_package_bytes?: number;
+  max_package_files?: number;
+}
+
 /** `POST skill_predict` (sync): the run's result and which version and model ran. */
 export interface SkillRunResponse {
   result?: { output_text?: string; chat_history?: Array<{ role?: string; type?: string; content?: unknown }>; error?: unknown; [key: string]: unknown };
@@ -781,11 +807,84 @@ export class EliteaClient {
   }
 
   /** Skills attached to a version (they are not part of the version object). */
-  async getVersionSkills(projectId: number, versionId: number): Promise<Array<{ name: string; skill_id?: number }>> {
-    const res = await this.get<{ skills?: Array<{ name: string; skill_id?: number }> }>(
-      `/api/v2/elitea_core/application_skills/prompt_lib/${projectId}/${versionId}`,
-    );
-    return res.skills ?? [];
+  async getVersionSkills(projectId: number, versionId: number): Promise<AttachedSkill[]> {
+    return (await this.getAgentVersionSkills(projectId, versionId)).skills ?? [];
+  }
+
+  /** The skills attached to an agent version and the per-agent cap (`max_skills`). */
+  getAgentVersionSkills(projectId: number, versionId: number): Promise<{ skills?: AttachedSkill[]; max_skills?: number }> {
+    return this.get(`/api/v2/elitea_core/application_skills/prompt_lib/${projectId}/${versionId}`);
+  }
+
+  /** The platform's skill caps (platform-wide today; the path is per project). */
+  getSkillLimits(projectId: number): Promise<SkillLimits> {
+    return this.get<SkillLimits>(`/api/v2/elitea_core/skills_limits/prompt_lib/${projectId}`);
+  }
+
+  /** Attach a skill version to an agent version (201) or detach the skill (200). */
+  async setSkillRelation(projectId: number, skillId: number, rel: { agentVersionId: number; attach: boolean; skillVersionId?: number }): Promise<void> {
+    await this.request("PATCH", `/api/v2/elitea_core/skill/prompt_lib/${projectId}/${skillId}`, {
+      body: {
+        entity_version_id: rel.agentVersionId,
+        entity_type: "agent",
+        has_relation: rel.attach,
+        ...(rel.attach ? { skill_version_id: rel.skillVersionId } : {}),
+      },
+    });
+  }
+
+  /** The files of one version (SKILL.md is the instructions, never listed). */
+  async listSkillFiles(projectId: number, skillId: number, versionId: number): Promise<SkillFile[]> {
+    const res = await this.get<{ files?: SkillFile[] }>(`/api/v2/elitea_core/skill_files/prompt_lib/${projectId}/${skillId}/${versionId}`);
+    return res.files ?? [];
+  }
+
+  private skillFilePath(projectId: number, skillId: number, versionId: number, path: string): string {
+    return `/api/v2/elitea_core/skill_file/prompt_lib/${projectId}/${skillId}/${versionId}/${path.split("/").map(encodeURIComponent).join("/")}`;
+  }
+
+  /** One file's bytes. */
+  async readSkillFile(projectId: number, skillId: number, versionId: number, path: string): Promise<Buffer> {
+    const url = this.skillFilePath(projectId, skillId, versionId, path);
+    const res = await this.send("GET", url, { binary: true, dispatcher: longWaitDispatcher() });
+    if (!res.ok) return this.fail("GET", url, res);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  /** Create or replace one file of a draft version (multipart, so any bytes). 200 → its entry. */
+  writeSkillFile(projectId: number, skillId: number, versionId: number, path: string, data: Uint8Array): Promise<SkillFile> {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(data)]), path.split("/").pop() ?? path);
+    return this.request<SkillFile>("PUT", this.skillFilePath(projectId, skillId, versionId, path), { form, dispatcher: longWaitDispatcher() });
+  }
+
+  async deleteSkillFile(projectId: number, skillId: number, versionId: number, path: string): Promise<void> {
+    await this.request("DELETE", this.skillFilePath(projectId, skillId, versionId, path));
+  }
+
+  /**
+   * The version as the platform exports it: `.md` without files, a ZIP of `<name>/SKILL.md` and the
+   * files with them; `filename` from Content-Disposition.
+   */
+  async exportSkill(projectId: number, skillId: number, versionId?: number): Promise<{ data: Buffer; filename?: string; contentType?: string }> {
+    const url = `/api/v2/elitea_core/skill_export/prompt_lib/${projectId}/${skillId}${versionId === undefined ? "" : `/${versionId}`}`;
+    const res = await this.send("GET", url, { binary: true, dispatcher: longWaitDispatcher() });
+    if (!res.ok) return this.fail("GET", url, res);
+    return {
+      data: Buffer.from(await res.arrayBuffer()),
+      filename: res.headers.get("content-disposition") ?? undefined,
+      contentType: res.headers.get("content-type") ?? undefined,
+    };
+  }
+
+  /**
+   * Import a `.md`, `.zip` or `.skill` file as new skill(s), in one transaction. 201 → one skill, or
+   * `{skills: [...]}` for a Claude plugin ZIP.
+   */
+  importSkill(projectId: number, data: Uint8Array, filename: string): Promise<EliteaSkillDetails | { skills: EliteaSkillDetails[] }> {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(data)]), filename);
+    return this.request("POST", `/api/v2/elitea_core/skill_import/prompt_lib/${projectId}`, { form, dispatcher: longWaitDispatcher() });
   }
 
   /**

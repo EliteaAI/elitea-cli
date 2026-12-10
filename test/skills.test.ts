@@ -968,7 +968,7 @@ describe("skills delete (AC-22, AC-23)", () => {
     w.skills[1]!.versions.push({ ...w.skills[1]!.versions[0]!, id: 62, name: "v2" });
     const attached = await failure(deleteSkillCommand("code-style", { skillVersion: "base", yes: true }));
     expect(attached?.message).toBe(
-      "Skill version 61 is attached to 2 agent(s). Detach it from all agents before deleting.\nDetach it from those agents in the EliteA UI first, then delete it again",
+      "Skill version 61 is attached to 2 agent(s). Detach it from all agents before deleting.\nDetach it from those agents first (elitea-cli agents skills remove <agent> <skill>), then delete it again",
     );
     for (const err of [only, published, attached]) expect(exitCodeOf(err)).toBe(EXIT.conflict);
     // No --replace-with: that needs an API that lists a project skill's agents (AC-24, not done).

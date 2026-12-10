@@ -116,13 +116,19 @@ export function resolveSkillVersion(details: EliteaSkillDetails, version?: strin
     if (!match) throw notFoundError(`Skill "${details.name}" has no versions`);
     return match;
   }
-  const match = details.versions.find((v) => v.name === version) ?? details.versions.find((v) => String(v.id) === version);
+  const byName = details.versions.find((v) => v.name === version);
+  const byId = details.versions.find((v) => String(v.id) === version.trim());
+  // #7930: "3" naming version 3 and another version called "3" is ambiguous, not a silent pick.
+  if (byName && byId && byName !== byId) {
+    throw notFoundError(`Version "${version}" of skill "${details.name}" matches several: ${byId.name} (id ${byId.id}), ${byName.name} (id ${byName.id}) — pass '${byId.name}' or '${byName.id}' instead`);
+  }
+  const match = byName ?? byId;
   if (!match) throw notFoundError(`Skill "${details.name}" has no version "${version}". Versions: ${details.versions.map((v) => v.name).join(", ")}`);
   return match;
 }
 
 /** The skill, the version named by `--skill-version` (else the default) and that version in full. */
-async function target(query: string | undefined, opts: SkillOptions, verb: string) {
+export async function target(query: string | undefined, opts: SkillOptions, verb: string) {
   const { client, projectId, baseUrl } = await projectSession(opts.project);
   const skill = await resolveSkill(client, projectId, query, `elitea-cli skills ${verb} <skill>`);
   const first = await client.getSkill(projectId, skill.id);
@@ -627,7 +633,7 @@ async function confirmDelete(question: string, what: string, yes: boolean | unde
   return confirm({ message: question, default: false });
 }
 
-export const ATTACHED_HINT = "Detach it from those agents in the EliteA UI first, then delete it again";
+export const ATTACHED_HINT = "Detach it from those agents first (elitea-cli agents skills remove <agent> <skill>), then delete it again";
 
 /** `skills delete <skill> [--skill-version <v>]` (AC-22, AC-23). */
 export async function deleteSkillCommand(query: string, opts: SkillOptions): Promise<void> {
