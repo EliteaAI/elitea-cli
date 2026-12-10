@@ -71,6 +71,17 @@ import {
   skillVersionsCommand,
   updateSkillCommand,
 } from "./commands/skills.js";
+import {
+  AGENTS_ONLY,
+  agentSkillAddCommand,
+  agentSkillRemoveCommand,
+  createFromFolderCommand,
+  exportCommand,
+  importCommand,
+  pullCommand,
+  pushCommand,
+  skillFilesCommand,
+} from "./commands/skillFolders.js";
 import { runCommand } from "./commands/run.js";
 import { envAddCommand, envListCommand, envRemoveCommand, envUseCommand } from "./commands/env.js";
 import { launchCommand } from "./commands/launch.js";
@@ -591,14 +602,35 @@ Exit codes: 0 finished, 1 the run failed, 2 bad usage, 3 not logged in, 4 forbid
     process.exitCode = await runSkillCommand(query, message, opts);
   });
 
-skillCommon(skills.command("create").description("Create a skill from a JSON or YAML file"))
+skillCommon(
+  skills
+    .command("create")
+    .argument("[folder]", "a folder with SKILL.md (frontmatter name, description) and the skill's files")
+    .description("Create a skill from a folder with SKILL.md and its files, or from a JSON or YAML file"),
+)
   .option("-f, --file <path>", "the skill: {name, description, instructions, tags?, run_settings?} or EliteA's {name, description, versions}; - reads stdin")
+  .option("--dry-run", "folder: list the name, description and files that would be sent, and send nothing")
   .option("-o, --output <format>", WRITE_OUTPUT_HELP)
   .addHelpText(
     "after",
-    "\nThe skill gets one version, base. Skill names are lowercase letters, digits and hyphens.\n\nExamples:\n  elitea-cli skills create -f examples/skill.yaml\n  id=$(elitea-cli skills create -f release-notes.yaml -q)",
+    `
+The skill gets one version, base. Skill names are lowercase letters, digits and hyphens.
+From a folder: SKILL.md gives the name, description and instructions; every other file becomes a
+skill file at the same path. .git/, .DS_Store, __MACOSX/ and paths in .eliteaignore are not sent;
+symlinks are skipped. All or nothing: a refused file leaves no skill behind.
+
+Examples:
+  elitea-cli skills create ./skills/release-notes --dry-run
+  elitea-cli skills create ./skills/release-notes
+  elitea-cli skills create -f examples/skill.yaml
+  id=$(elitea-cli skills create -f release-notes.yaml -q)`,
   )
-  .action(createSkillCommand);
+  .action((folder: string | undefined, opts) => {
+    if (folder !== undefined && opts.file !== undefined) throw usageError("Give a folder or -f <file>, not both");
+    if (folder !== undefined) return createFromFolderCommand(folder, opts);
+    if (opts.dryRun) throw usageError("--dry-run works with a folder: elitea-cli skills create <folder> --dry-run");
+    return createSkillCommand(opts);
+  });
 
 skillCommon(
   skills
@@ -649,9 +681,101 @@ skillCommon(skills.command("delete").argument("<skill>", "skill id or name").des
   .option("-y, --yes", "don't ask for confirmation")
   .addHelpText(
     "after",
-    "\nA version attached to agents is refused: detach it in the EliteA UI first.\n\nExamples:\n  elitea-cli skills delete release-notes\n  elitea-cli skills delete release-notes --skill-version v1 --yes",
+    "\nA version attached to agents is refused: detach it first (`elitea-cli agents skills remove`).\n\nExamples:\n  elitea-cli skills delete release-notes\n  elitea-cli skills delete release-notes --skill-version v1 --yes",
   )
   .action(deleteSkillCommand);
+
+skillCommon(skills.command("files").argument("<skill>", "skill id or name").description("List the files of a skill version (SKILL.md is its instructions)"))
+  .option("--skill-version <name|id>", SKILL_VERSION_HELP)
+  .option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: [{path, size, sha256, content_type, is_text}]`)
+  .option("--json", "same as -o json")
+  .addHelpText("after", "\nColumns: PATH SIZE (bytes) TEXT SHA256 (first 12 characters; the full one in JSON).")
+  .action(skillFilesCommand);
+
+skillCommon(
+  skills
+    .command("pull")
+    .argument("<skill>", "skill id or name")
+    .argument("<folder>", "folder to write SKILL.md and the files to")
+    .description("Write a skill version to a folder: SKILL.md and every file, byte for byte"),
+)
+  .option("--skill-version <name|id>", SKILL_VERSION_HELP)
+  .option("--force", "write into a folder that is not empty (SKILL.md and the skill's files are replaced; other files stay)")
+  .option("-o, --output <format>", "text, json or yaml")
+  .addHelpText("after", "\nExamples:\n  elitea-cli skills pull release-notes ./skills/release-notes\n  elitea-cli skills pull release-notes ./skills/release-notes --skill-version v2 --force")
+  .action(pullCommand);
+
+skillCommon(
+  skills
+    .command("push")
+    .argument("<skill>", "skill id or name")
+    .argument("<folder>", "folder with SKILL.md and the files")
+    .description("Upload a folder's changes to a draft skill version: new and changed files, instructions, description"),
+)
+  .option("--skill-version <name|id>", "version to change (default: the default version)")
+  .option("--delete", "delete files that are on EliteA but not in the folder")
+  .option("--dry-run", "list added, changed, unchanged and only-on-EliteA files and send nothing")
+  .option("-o, --output <format>", "text, json or yaml")
+  .addHelpText(
+    "after",
+    `
+Files are compared by sha256. Files only on EliteA are kept (and listed) unless --delete.
+A published version can't change: create a draft with \`elitea-cli skills version create\`.
+A push stopped part-way prints what was applied; run it again to finish the rest.
+
+Examples:
+  elitea-cli skills push release-notes ./skills/release-notes --dry-run
+  elitea-cli skills push release-notes ./skills/release-notes --skill-version v2 --delete`,
+  )
+  .action(pushCommand);
+
+skillCommon(skills.command("export").argument("<skill>", "skill id or name").description("Save a skill version as EliteA exports it: .md, or .zip with its files"))
+  .option("--skill-version <name|id>", SKILL_VERSION_HELP)
+  .option("-O, --out <path>", "file or folder to save to (default: ./<EliteA's file name>)")
+  .option("--force", "replace an existing local file")
+  .option("-o, --output <format>", "text, json or yaml")
+  .addHelpText("after", "\nExample:\n  elitea-cli skills export release-notes -O release-notes.zip")
+  .action(exportCommand);
+
+skillCommon(skills.command("import").argument("<file>", "a .md, .zip or .skill file").description("Create skills from a .md, .zip or .skill file (a Claude plugin ZIP gives several)"))
+  .option("-o, --output <format>", WRITE_OUTPUT_HELP)
+  .addHelpText("after", "\nA name that exists already creates another skill (a note says so).\n\nExample:\n  elitea-cli skills import release-notes.zip -p 12")
+  .action(importCommand);
+
+const agentSkills = agents
+  .command("skills")
+  .description("Attach skills to an agent version or detach them (agents only, not pipelines)")
+  .enablePositionalOptions();
+
+toolkitTarget(
+  agentSkills
+    .command("add")
+    .argument("<agent>", "agent id or name")
+    .argument("<skill>", "skill id or name")
+    .description("Attach a skill version to an agent version"),
+)
+  .option("--skill-version <name|id>", "skill version to attach (default: the skill's default version)")
+  .addHelpText("after", '\nExamples:\n  elitea-cli agents skills add "Release bot" release-notes\n  elitea-cli agents skills add 42 release-notes --skill-version v2 --agent-version v3')
+  .action(agentSkillAddCommand);
+
+toolkitTarget(
+  agentSkills
+    .command("remove")
+    .argument("<agent>", "agent id or name")
+    .argument("<skill>", "skill id or name")
+    .description("Detach a skill from an agent version"),
+)
+  .addHelpText("after", '\nExample:\n  elitea-cli agents skills remove "Release bot" release-notes')
+  .action(agentSkillRemoveCommand);
+
+pipelines
+  .command("skills")
+  .description("Skills attach to agents only")
+  .argument("[args...]")
+  .allowUnknownOption()
+  .action(() => {
+    throw usageError(AGENTS_ONLY);
+  });
 
 const credentials = program
   .command("credentials")

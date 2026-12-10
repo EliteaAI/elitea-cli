@@ -165,7 +165,28 @@ copies it (with its files), then change the new one.
 lowercase letters, digits and hyphens).
 **Delete**: only after the user confirmed this exact skill or version:
 \`elitea-cli skills delete <id> --yes [--skill-version <v>]\`. A version attached to agents is
-refused: the user detaches it in the EliteA UI first.
+refused: detach it first (\`agents skills remove\`).
+
+**Skills as folders** (a skill kept in the repo): the folder holds \`SKILL.md\` (frontmatter
+\`name\`, \`description\`; the body is the instructions) and the skill's files at the same paths.
+- \`elitea-cli skills files <skill> --json [--skill-version <v>]\` → \`[{path, size, sha256, is_text}]\`
+  (no permission prompt).
+- \`elitea-cli skills create <folder> --dry-run\` lists what would be sent; without \`--dry-run\` it
+  creates the skill with all its files, or nothing. A note says when the name exists already: then
+  ask the user whether they meant \`skills push\` to that one.
+- \`elitea-cli skills pull <skill> <folder>\` writes SKILL.md and every file; a folder that is not
+  empty needs \`--force\` (ask the user first: it replaces SKILL.md and the skill's files).
+- \`elitea-cli skills push <skill> <folder> --dry-run -o json\` → \`{added, changed, unchanged,
+  only_on_elitea, instructions_changed, description_changed}\`; show it, then run it without
+  \`--dry-run\`. Files only on EliteA stay unless \`--delete\` (ask first). A published version can't
+  change: \`skills version create\` a draft and push with \`--skill-version <draft>\`. A push that
+  stopped part-way says what was applied: run it again.
+- \`elitea-cli skills export <skill> -O <file>\` saves the .md/.zip; \`elitea-cli skills import <file>\`
+  (.md, .zip, .skill; a Claude plugin ZIP gives several skills).
+- **Attach to an agent**: \`elitea-cli agents skills add <agent> <skill> [--skill-version <v>]
+  [--agent-version <v>]\`; \`agents skills remove <agent> <skill>\`. Pipelines take no skills. Exit 7 =
+  the agent has as many skills as the project allows. \`agents get <agent>\` shows them under Skills.
+Each of these except \`skills files\` asks the user for permission: that is expected.
 
 ## Credentials
 
@@ -379,6 +400,7 @@ export const READ_COMMANDS = [
   "skills list",
   "skills get",
   "skills versions",
+  "skills files",
   "toolkits list",
   "toolkits get",
   "toolkits types",
@@ -414,6 +436,10 @@ export const ASK_COMMANDS = [
   ),
   "agents chat",
   "agents toolkits",
+  "agents skills",
+  // #7930 AC-24a: pull and export write local files, so they ask too.
+  ...["pull", "push", "import", "export"].map((v) => `skills ${v}`),
+  "pipelines skills",
   ...["toolkits", "credentials"].flatMap((r) => ["create", "update", "delete", "test"].map((v) => `${r} ${v}`)),
   "chats send",
   "chats delete",

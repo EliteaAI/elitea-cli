@@ -53,6 +53,11 @@ const BUILD_COMMANDS = [
   ...["agents", "pipelines", "skills"].flatMap((r) => ["create", "update", "edit", "delete", "version create", "version default"].map((v) => `${r} ${v}`)),
   "agents toolkits add",
   "agents toolkits remove",
+  // #7930: skill writes are `build` too (AC-23; open question 3 asks which one the platform checks).
+  "skills push",
+  "skills import",
+  "agents skills add",
+  "agents skills remove",
   ...["toolkits", "credentials"].flatMap((r) => ["create", "update", "delete"].map((v) => `${r} ${v}`)),
   // Artifact writes are `build` for scoped tokens (no artifacts route is named in token_scope.py).
   ...["buckets create", "buckets retention", "buckets delete", "upload", "rm", "mv"].map((v) => `artifacts ${v}`),

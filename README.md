@@ -61,6 +61,10 @@ You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-c
 | `elitea-cli skills get\|versions <skill>` | Show a skill and one version, or list its versions |
 | `elitea-cli skills run <skill> [message]` | Run a skill alone once (no tools) and print its answer |
 | `elitea-cli skills create\|update\|edit\|version\|delete` | The same as for agents, on skills |
+| `elitea-cli skills create <folder>` / `pull` / `push` | A skill as a local folder: SKILL.md and its files ([Skills as folders](#skills-as-folders)) |
+| `elitea-cli skills files <skill>` | The files of a skill version, with sizes and sha256 |
+| `elitea-cli skills export\|import` | Save a skill as EliteA's .md/.zip, or create skills from one |
+| `elitea-cli agents skills add\|remove <agent> <skill>` | Attach a skill to an agent version, or detach it |
 | `elitea-cli credentials types\|list\|get` | Credential types and their fields; saved credentials, secrets as `****` |
 | `elitea-cli credentials create\|update -f <file>` | Create or change a credential; secrets only via `--secret` / `--secret-env` |
 | `elitea-cli credentials test\|delete <credential>` | Check a credential's connection, or delete it |
@@ -554,11 +558,84 @@ elitea-cli skills delete release-notes --skill-version v1 --yes # one version
 default version); `base` or an existing name gets EliteA's text, exit 6. `delete` asks first
 (`--yes` skips it). EliteA refuses to delete a skill with a published version, the only version of a
 skill (the CLI adds `To delete the whole skill: elitea-cli skills delete <skill>`), a published
-version (`Unpublish it first`) and a version attached to agents: detach it from those agents in the
-EliteA UI first. After deleting the default version the CLI prints the new default.
+version (`Unpublish it first`) and a version attached to agents: detach it first with
+`agents skills remove`. After deleting the default version the CLI prints the new default.
 
 A viewer can list, get and show versions; the other commands are refused with exit 4. A scoped
 token needs `run` for `skills run` and `build` for the commands that change something.
+
+### Skills as folders
+
+Keep a skill in your repo as a folder and sync it with EliteA:
+
+```
+skills/release-notes/
+├── SKILL.md              # frontmatter name + description; the body is the instructions
+├── templates/notes.md    # every other file is a skill file at the same path
+├── scripts/run.py
+└── .eliteaignore         # optional, gitignore syntax: paths not sent
+```
+
+```markdown
+---
+name: release-notes
+description: Writes release notes from merged PRs
+---
+Write release notes. Use templates/notes.md as the layout.
+```
+
+```sh
+elitea-cli skills create ./skills/release-notes --dry-run   # what would be sent
+elitea-cli skills create ./skills/release-notes             # Created skill 'release-notes' (41) with 3 files
+elitea-cli skills pull release-notes ./skills/release-notes --skill-version v2
+elitea-cli skills push release-notes ./skills/release-notes --dry-run
+elitea-cli skills push release-notes ./skills/release-notes # Pushed: 0 added, 1 changed, 2 unchanged
+elitea-cli skills files release-notes                       # PATH SIZE TEXT SHA256
+elitea-cli agents skills add "Release bot" release-notes
+```
+
+| Command | What it does |
+|---|---|
+| `skills files <skill>` | `PATH SIZE TEXT SHA256` (sizes in bytes, sha256 cut to 12 characters; full in `-o json`) |
+| `skills create <folder> [--dry-run]` | A new skill with version `base` and every file. All or nothing |
+| `skills pull <skill> <folder> [--force]` | Write SKILL.md (as EliteA exports it) and every file, byte for byte |
+| `skills push <skill> <folder> [--delete] [--dry-run]` | Upload new and changed files, the instructions and description, to a draft version |
+| `skills export <skill> [-O <file>] [--force]` | Save EliteA's `.md` (no files) or `.zip` (`<name>/SKILL.md` + files) |
+| `skills import <file>` | Create skills from a `.md`, `.zip` or `.skill`; a Claude plugin ZIP creates all its skills |
+| `agents skills add <agent> <skill> [--skill-version <v>] [--agent-version <v>]` | Attach a skill version to an agent version |
+| `agents skills remove <agent> <skill> [--agent-version <v>]` | Detach it |
+
+- **SKILL.md** needs `name` and `description` in its frontmatter (else `SKILL.md needs 'name' and
+  'description' in its frontmatter`, exit 6). The name is lowercase letters, digits and hyphens, at
+  most 64 characters, without `claude` or `anthropic`. On EliteA SKILL.md is the version's
+  instructions, not a file. As in any YAML, quote a description that has ` #` or `: ` in it.
+- **Not sent**: `.git/`, `.DS_Store`, `__MACOSX/`, `.eliteaignore` itself and the paths it names.
+  Symbolic links are skipped (`Skipped symlink <path>`). A file path EliteA refuses (over 1024
+  characters, over 16 folders deep, `\`, `..`) → `<path>: not allowed as a skill file path`, exit 6,
+  nothing sent. A folder with `.claude-plugin/plugin.json` is a plugin: use `skills import` on its ZIP.
+- **create** sends the folder as one package; EliteA creates the skill and all its files in one
+  step, so a refused file (size, count, instructions length) leaves no skill and names the file,
+  exit 6. A name another skill has is allowed: `Note: another skill is named '<name>' (<id>). To
+  update it instead: elitea-cli skills push <id> <folder>`.
+- **pull** writes into an empty folder (or one with only `.git/`); otherwise `<folder> is not empty;
+  use --force`, exit 6. With `--force` SKILL.md and the skill's files are replaced; other local files
+  stay. A pull checks each file's sha256 against EliteA before it writes anything.
+- **push** compares sha256 and sends only what differs; then the description and instructions. A
+  second push with no change → `No changes`, exit 0. Files only on EliteA are kept and listed as
+  `Only on ELITEA: <path> (use --delete to remove)`; `--delete` deletes them. Refused before
+  anything is sent: a published version (`Version '<v>' is published and can't change. Create a
+  draft: elitea-cli skills version create <skill> <new name>`), a SKILL.md that names another skill,
+  or one pulled from another version (its `metadata.elitea-version`). A push that stops part-way
+  prints what was applied and what was not (exit 6); running it again finishes the rest.
+- **Limits** (EliteA's, admin-configurable; defaults): a file at most 10 MB, a version at most
+  30 MB and 500 files, instructions at most 50,000 characters, at most 50 skills per agent. The CLI
+  does not check sizes itself: EliteA's text names the limit, exit 6. An agent at the skill cap →
+  `<agent> already has <n> skills (the project limit)`, exit 7.
+- **agents skills**: already attached → `Already attached`, exit 0; a published agent version →
+  EliteA's refusal, exit 6; `remove` of a skill that is not attached → exit 5. Pipelines take no
+  skills: `pipelines skills …` → `Skills attach to agents only`, exit 2.
+- **Roles**: a viewer can `files`, `pull` and `export`; `create`, `push`, `import` and `agents
+  skills` need an editor or admin (else exit 4). With a scoped token these writes need `build`.
 
 ## Credentials
 
