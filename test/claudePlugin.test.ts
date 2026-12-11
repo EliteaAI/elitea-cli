@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ELITEA_PERMISSIONS, READ_COMMANDS, pluginFiles, sessionContext, shimScript, writeClaudeTools } from "../src/integrations/claudePlugin.js";
+import { ELITEA_PERMISSIONS, READ_COMMANDS, pluginFiles, sessionContext, shimScript, supportsDisableWarning, writeClaudeTools } from "../src/integrations/claudePlugin.js";
 
 describe("claude plugin", () => {
   let home: string;
@@ -19,7 +19,7 @@ describe("claude plugin", () => {
     expect(tools).toEqual({ shimDir: join(home, "bin"), pluginDir: join(home, "claude-plugin") });
 
     const shim = join(home, "bin", "elitea-cli");
-    expect(await readFile(shim, "utf8")).toBe(`#!/bin/sh\nexec '/usr/bin/node' '/opt/elitea cli/dist/cli.js' "$@"\n`);
+    expect(await readFile(shim, "utf8")).toBe(`#!/bin/sh\nexec '/usr/bin/node' --disable-warning=UNDICI-EHPA '/opt/elitea cli/dist/cli.js' "$@"\n`);
     expect((await stat(shim)).mode & 0o111).toBe(0o111);
 
     for (const path of Object.keys(pluginFiles())) {
@@ -115,6 +115,13 @@ describe("claude plugin", () => {
       const prefix = rule.slice("Bash(elitea-cli ".length, -":*)".length);
       expect(READ_COMMANDS.filter((c) => c === prefix || c.startsWith(`${prefix} `))).toEqual([]);
     }
+  });
+
+  it("shim hides only Node's proxy warning, and only where Node has --disable-warning (#7928)", () => {
+    expect(shimScript("/n", "/c.js", "22.12.0")).toBe(`#!/bin/sh\nexec '/n' --disable-warning=UNDICI-EHPA '/c.js' "$@"\n`);
+    for (const v of ["20.11.0", "21.3.0", "24.5.0"]) expect(supportsDisableWarning(v)).toBe(true);
+    for (const v of ["20.10.0", "21.2.0", "18.20.0"]) expect(supportsDisableWarning(v)).toBe(false);
+    expect(shimScript("/n", "/c.js", "20.10.0")).toBe(`#!/bin/sh\nexec '/n' '/c.js' "$@"\n`);
   });
 
   it("shim quotes paths with single quotes", () => {

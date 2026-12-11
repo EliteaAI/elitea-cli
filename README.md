@@ -23,12 +23,12 @@ EliteA server URL: https://next.elitea.ai
 Personal access token: ********
 Project: Elitea Dev
 Model for Codex CLI: every request of the session › GPT-5.4
-Codex gets EliteA models only; EliteA agents, pipelines and chats are available in Claude Code (elitea-cli launch claude).
+Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolkits and credentials.
 Launching Codex CLI with GPT-5.4 (environment next.elitea.ai, project 12)
 ```
 
 You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1.284+ or
-[Codex CLI](https://github.com/openai/codex) 0.139.0+ (`npm install -g @openai/codex`).
+[Codex CLI](https://github.com/openai/codex) 0.150.0+ (`npm install -g @openai/codex`).
 
 ## Commands at a glance
 
@@ -959,6 +959,7 @@ Every command (except `status` and `launch`, below) ends with one of these:
 | 6 | Validation or conflict (400, 409, 422): each field error is printed as `<field>: <message>` |
 | 7 | A limit or budget was reached (429); `Retry after N s` when EliteA says when |
 | 8 | Still running, or waiting for input, on EliteA |
+| 10 | Inside Codex's sandbox: the command needs your approval (see [EliteA agents inside Codex](#elitea-agents-inside-codex)) |
 | 130 | Ctrl-C |
 
 `status` exits 1 in every not-logged-in state; `launch` exits with the coding agent's exit code.
@@ -1077,9 +1078,12 @@ What you get: Codex CLI on your project's models through EliteA's `/llm/v1` (res
 its tools, sandbox and file edits working as usual. Every model of the project is offered, the
 OpenAI ones first: EliteA translates the format, so Claude models work in Codex too.
 
-What you don't get: the EliteA context. Codex knows nothing about your EliteA agents, pipelines or
-chats; use `elitea-cli launch claude` for that, or run `elitea-cli …` commands yourself. Codex's
-image generation tool is turned off (EliteA's deployments refuse it).
+You also get the EliteA context: your user and project, and the `elitea` skill, so Codex can list,
+run, create and change your EliteA agents, pipelines, chats, toolkits and credentials, asking you
+before anything other than a read (see [EliteA agents inside Codex](#elitea-agents-inside-codex)).
+
+What you don't get: slash commands (`/elitea:*` are Claude Code only; ask in plain words instead).
+Codex's image generation tool is turned off (EliteA's deployments refuse it).
 
 ### Before the agent starts
 
@@ -1088,7 +1092,7 @@ image generation tool is turned off (EliteA's deployments refuse it).
 | Check | Message | Exit |
 |---|---|---|
 | The agent is installed | `<agent> is not installed. Install it with: …` | 1 |
-| It is the tested version or newer (Claude Code 2.1.284, Codex 0.139.0) | `<agent> <v> is older than the oldest tested version …` | 1 |
+| It is the tested version or newer (Claude Code 2.1.284, Codex 0.150.0) | `<agent> <v> is older than the oldest tested version …` | 1 |
 | You are logged in | In a terminal: the login flow, then the launch goes on. Otherwise: `Not logged in — run elitea-cli login or set ELITEA_CLI_URL and ELITEA_CLI_TOKEN` | 3 |
 | The token still works | `Your ELITEA token for <environment> has expired — run elitea-cli login` | 3 |
 | The project has models | `No models in project <id> work with <agent>. Ask your project admin to add a model.` | 1 |
@@ -1121,7 +1125,7 @@ personal project is used unless `ELITEA_CLI_PROJECT` names another.
 export ELITEA_CLI_URL=https://next.elitea.ai ELITEA_CLI_TOKEN="$ELITEA_PAT" ELITEA_CLI_PROJECT=12
 elitea-cli launch claude --check -m global.anthropic.claude-sonnet-5-5       # smoke test
 elitea-cli launch claude -m global.anthropic.claude-sonnet-5-5 -- -p "Summarize the changes in this PR"
-elitea-cli launch codex -m global.openai.gpt-5.6-terra -- exec --sandbox workspace-write "fix the failing test"
+elitea-cli launch codex -m global.openai.gpt-5.6-terra -- exec "fix the failing test"   # file edits allowed
 ```
 
 ## Environments
@@ -1152,7 +1156,9 @@ In CI, no saved config is needed: `ELITEA_CLI_URL=https://<your-server> ELITEA_C
 - **Codex** gets `-c` overrides only: a model provider pointing at `<eliteA>/llm/v1` (responses
   API) with the bearer token from an environment variable and the `X-Project-Id` header, and a model
   catalog of your project's models built from the installed Codex's own (written to
-  `~/.elitea-cli/codex-models.json`). `~/.codex/config.toml` is never read for this or changed.
+  `~/.elitea-cli/codex-models.json`). It also gets the EliteA context (above) through more `-c`
+  overrides. `~/.codex/config.toml` is never changed; it is read only to keep your own
+  `developer_instructions`.
 
 The token is stored in the OS keychain (falls back to `~/.elitea-cli/credentials.json`, mode 0600).
 
@@ -1196,6 +1202,54 @@ What `launch` adds to the `claude` command line (nothing is written into `~/.cla
 - `PATH`: `~/.elitea-cli/bin/elitea-cli`, a shim that runs the same elitea-cli build. The token is
   not passed; the shim reads it from the store. `ELITEA_CLI_ENV` names the launch's environment,
   so Claude's calls go to the same server.
+
+## EliteA agents inside Codex
+
+`elitea-cli launch codex` gives Codex the same EliteA context: your user, project and server, and
+the `elitea` skill. Ask in plain words:
+
+```
+> which EliteA project are we in?
+> what agents do we have?
+> ask the Attach 2 agent to review src/payments/refund.ts
+> delete the EliteA chat "Release notes"
+```
+
+Codex has no slash commands and no `$elitea` skill (Codex loads skills only from folders, and
+elitea-cli writes nothing into `~/.codex`); the skill is part of Codex's developer instructions for
+the session, so you never need to name it.
+
+Read commands run at once, inside Codex's sandbox: `status`, `projects`, `models`, `env list`, and
+`list`, `get`, `versions`, `types`, `tools`, `files`, `show`, `ls` and `validate` of agents,
+pipelines, skills, toolkits, credentials, chats and artifacts. Every other command asks first:
+running or chatting with an agent, pipeline or skill, creating, changing or deleting anything,
+`api`, `login`, and `env`/`config` changes. Codex shows the command and why it wants to run it, and
+nothing happens until you approve. Inside the sandbox such a command stops with exit code 10 before
+it does anything, so a new command is never run unasked.
+
+In `codex exec` (non-interactive) Codex can't ask, so only read commands run; for anything else
+Codex says it didn't run. Use an interactive session for runs and changes, or call `elitea-cli`
+yourself.
+
+What `launch` adds to the `codex` command line (nothing is written into `~/.codex`; your own
+`developer_instructions` from `~/.codex/config.toml` are kept and come first):
+- `-c developer_instructions=…`: server, user and active project, and the `elitea` skill
+  (about 19 KB; `--print` shows only its size);
+- a sandbox permission profile `elitea-cli` (`-c default_permissions=…`, `-c permissions.elitea-cli.…`
+  and `--enable network_proxy`): the usual workspace-write sandbox, plus network access to your
+  EliteA server only. Other hosts stay blocked as before. Codex keeps its proxy's files in
+  `~/.codex/proxy/`;
+- `-c shell_environment_policy.exclude=["ELITEA_CLI_CODEX_TOKEN"]`: the model token is not visible
+  to Codex's shell;
+- `PATH` and `ELITEA_CLI_ENV`: the same `elitea-cli` shim as for Claude Code.
+
+Your own sandbox flags after `--` win. `-s`/`--sandbox` replaces the profile and closes the network,
+so read commands fail with `Cannot reach <server>`; leave them out. With
+`--dangerously-bypass-approvals-and-sandbox` every command runs without asking, as you chose.
+Codex 0.150.0 or newer is needed (older versions hang in the sandbox with a network profile).
+
+The sandbox check helps Codex ask at the right time; it is not a security boundary. It is the
+same level of protection as the permission rules in Claude Code.
 
 ## Environment
 

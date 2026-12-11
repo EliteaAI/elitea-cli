@@ -107,7 +107,7 @@ beforeEach(async () => {
   serve();
   tty(false);
   await fakeAgent("claude", "2.1.285 (Claude Code)");
-  await fakeAgent("codex", "codex-cli 0.169.0");
+  await fakeAgent("codex", "codex-cli 0.177.0");
   vi.spyOn(console, "log").mockImplementation((...a) => void logs.push(a.join(" ")));
   vi.spyOn(console, "error").mockImplementation((...a) => void errors.push(a.join(" ")));
 });
@@ -130,13 +130,15 @@ describe("launch codex is listed again (AC-2)", () => {
     expect(logs.join("\n")).toMatch(/claude\s+Claude Code\n\s+codex\s+Codex CLI/);
   });
 
-  it("starts Codex with the EliteA provider and says it has no EliteA agents", async () => {
+  it("starts Codex with the EliteA provider and the EliteA context (#7928 AC-1)", async () => {
     await loggedIn();
     expect(await launchCommand("codex", ["exec", "fix the failing test"], { model: "global.openai.gpt-5.6-terra" })).toBe(0);
     const args = await agentArgs("codex");
     expect(args).toContain('model_providers.elitea-cli.base_url="https://elitea.test/llm/v1"');
-    expect(args.slice(-4)).toEqual(["-m", "global.openai.gpt-5.6-terra", "exec", "fix the failing test"]);
-    expect(errors[0]).toMatch(/^Codex gets EliteA models only/);
+    expect(args).toContain("global.openai.gpt-5.6-terra");
+    // The user's args come last, so their own flags win.
+    expect(args.slice(-2)).toEqual(["exec", "fix the failing test"]);
+    expect(errors[0]).toBe("Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolkits and credentials.");
     expect(errors[1]).toBe("Launching Codex CLI with GPT-5.6-Terra (environment test, project 4)");
   });
 
@@ -238,7 +240,7 @@ describe("checks before launching (AC-8, AC-10, AC-14)", () => {
   it("older than the tested version → update hint, exit 1", async () => {
     await fakeAgent("codex", "codex-cli 0.100.0");
     const err = await failure(launchCommand("codex", [], {}));
-    expect(err?.message).toMatch(/^Codex CLI 0\.100\.0 is older than the oldest tested version 0\.139\.0\. Update it:/);
+    expect(err?.message).toMatch(/^Codex CLI 0\.100\.0 is older than the oldest tested version 0\.150\.0\. Update it:/);
     expect(exitCodeOf(err)).toBe(EXIT.general);
     expect(versionAtLeast("2.1.300", "2.1.284")).toBe(true);
     expect(versionAtLeast("2.0.99", "2.1.284")).toBe(false);
@@ -326,8 +328,9 @@ describe("the user's own setup is never written (AC-4)", () => {
     const args = await agentArgs("codex");
     const settings = args.filter((_, i) => args[i - 1] === "-c");
     expect(settings.find((s) => s.startsWith("model_catalog_json="))).toBe(`model_catalog_json="${join(dir, "home", "codex-models.json")}"`);
-    // Nothing else points Codex at a file: no --config-file, no profile.
-    expect(args.filter((a) => a.startsWith("--") && !["--model"].includes(a))).toEqual([]);
+    // Nothing else points Codex at a file: no --config-file, no profile; only a feature flag (#7928).
+    expect(args.filter((a) => a.startsWith("--"))).toEqual(["--enable"]);
+    expect(args[args.indexOf("--enable") + 1]).toBe("network_proxy");
     const fs = await import("node:fs/promises");
     expect(await fs.readdir(join(dir, "home"))).toContain("codex-models.json");
   });

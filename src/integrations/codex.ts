@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
+import { parse as parseToml } from "smol-toml";
 import { eliteaCliHome } from "../config.js";
 import type { EliteaModel } from "../elitea.js";
 import { writeFileAtomic } from "../fsutil.js";
-import type { Integration } from "./types.js";
+import { sessionContext, skillBody } from "./eliteaContext.js";
+import type { Integration, LaunchContext } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -102,6 +104,70 @@ export function codexArgs(opts: { url: string; projectId: number; model: string;
   return [...overrides.flatMap((o) => ["-c", o]), "-m", opts.model];
 }
 
+/** Codex's permissions profile for the session (#7928 AC-14). */
+export const CODEX_PERMISSION_PROFILE = "elitea-cli";
+
+/**
+ * The EliteA context, also as `-c` overrides only (#7928, AC-16: nothing in ~/.codex):
+ * - the session context and the elitea skill as developer instructions (open question 2: Codex
+ *   loads skills only from folders in CODEX_HOME, ~/.agents or the repo, so the skill is inline);
+ * - a permissions profile: Codex's workspace sandbox plus network to the EliteA host only, through
+ *   Codex's network proxy. elitea-cli read commands reach EliteA from the sandbox; other commands
+ *   keep the plain sandbox treatment (`curl https://example.com` → 403 from the proxy). Without
+ *   `--enable network_proxy` Codex ignores the domain list and opens all network access;
+ * - the token Codex sends to /llm stays out of every shell command (AC-15a): the shim reads its
+ *   own token from the store.
+ */
+export function codexContextArgs(opts: { url: string; developerInstructions: string }): string[] {
+  const p = `permissions.${CODEX_PERMISSION_PROFILE}`;
+  const host = new URL(opts.url).host;
+  const overrides = [
+    `developer_instructions=${tomlString(opts.developerInstructions)}`,
+    `default_permissions=${tomlString(CODEX_PERMISSION_PROFILE)}`,
+    `${p}.extends=${tomlString(":workspace")}`,
+    `${p}.network.enabled=true`,
+    `${p}.network.mode=${tomlString("limited")}`,
+    `${p}.network.domains={ ${tomlString(host)} = "allow" }`,
+    `shell_environment_policy.exclude=[${tomlString(CODEX_TOKEN_ENV)}]`,
+  ];
+  return ["--enable", "network_proxy", ...overrides.flatMap((o) => ["-c", o])];
+}
+
+/** Codex's home: CODEX_HOME, else ~/.codex. */
+function codexHome(): string {
+  return process.env.CODEX_HOME || join(homedir(), ".codex");
+}
+
+/**
+ * The user's own `developer_instructions` from Codex's config.toml (read only). A `-c` override
+ * replaces it, so launch puts it before the EliteA context instead of dropping it (#7928 AC-3b).
+ */
+export async function userDeveloperInstructions(home = codexHome()): Promise<string | undefined> {
+  let text: string;
+  try {
+    text = await readFile(join(home, "config.toml"), "utf8");
+  } catch {
+    return undefined;
+  }
+  try {
+    const value = (parseToml(text) as { developer_instructions?: unknown }).developer_instructions;
+    return typeof value === "string" && value.trim() ? value : undefined;
+  } catch {
+    // Codex reports a broken config itself.
+    return undefined;
+  }
+}
+
+/** Developer instructions for the session: the user's own first, then the EliteA context and skill. */
+export function codexDeveloperInstructions(ctx: Pick<LaunchContext, "url" | "projectId" | "projectName" | "userName">, own?: string): string {
+  return [
+    own,
+    `${sessionContext(ctx)}\n\n<elitea_skill>\n${skillBody("codex").trim()}\n</elitea_skill>`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export const codex: Integration = {
   name: "codex",
   aliases: ["codex-cli"],
@@ -110,10 +176,11 @@ export const codex: Integration = {
   usesFastModel: false,
   binary: { name: "codex", fallbacks: [join(homedir(), ".local", "bin", "codex")] },
   installHint: "npm install -g @openai/codex",
-  // Tested with 0.139.0 and 0.169.0; older releases lack `debug models --bundled` / model_catalog_json.
-  minVersion: "0.139.0",
+  // Tested with 0.150.0–0.177.0 (#7928 AC-21). The session permissions profile with Codex's network
+  // proxy hangs the sandbox on 0.139.0 and 0.145.0; 0.139 also was the first with model_catalog_json.
+  minVersion: "0.150.0",
   versionPattern: /(\d+\.\d+\.\d+)/,
-  launchNote: "Codex gets EliteA models only; EliteA agents, pipelines and chats are available in Claude Code (elitea-cli launch claude).",
+  launchNote: "Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolkits and credentials.",
   probe: {
     path: "/llm/v1/responses",
     // The responses API's smallest allowed output.
@@ -124,9 +191,16 @@ export const codex: Integration = {
     const catalog = buildCodexCatalog(pickTemplate(await bundledCatalog(ctx.bin)), ctx.catalog.items);
     const catalogPath = codexCatalogPath();
     await writeFileAtomic(catalogPath, JSON.stringify(catalog, null, 2) + "\n");
-    return {
-      args: [...codexArgs({ url: ctx.url, projectId: ctx.projectId, model: ctx.model.name, catalogPath }), ...ctx.extraArgs],
-      env: { [CODEX_TOKEN_ENV]: ctx.token },
-    };
+    const args = codexArgs({ url: ctx.url, projectId: ctx.projectId, model: ctx.model.name, catalogPath });
+    const env: Record<string, string | undefined> = { [CODEX_TOKEN_ENV]: ctx.token };
+    if (ctx.tools) {
+      const developerInstructions = codexDeveloperInstructions(ctx, await userDeveloperInstructions());
+      args.push(...codexContextArgs({ url: ctx.url, developerInstructions }));
+      env.PATH = [ctx.tools.shimDir, process.env.PATH].filter(Boolean).join(delimiter);
+      // The shim reads the token from the store itself; it only needs to know which environment.
+      if (ctx.environment) env.ELITEA_CLI_ENV = ctx.environment;
+    }
+    // The user's args come last, so their own -c / -s / -a win over ours.
+    return { args: [...args, ...ctx.extraArgs], env };
   },
 };

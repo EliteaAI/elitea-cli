@@ -18,6 +18,8 @@ export const EXIT = {
   limit: 7,
   /** Stopped waiting: the run goes on on EliteA (timeout, waiting for input). */
   timeout: 8,
+  /** Inside Codex's sandbox: the command needs the user's approval (an escalated run, #7928). */
+  needsApproval: 10,
   interrupted: 130,
 } as const;
 
@@ -28,7 +30,8 @@ Exit codes:
   1  other error                  6  validation or conflict (400, 409, 422)
   2  usage error                  7  limit or budget reached (429)
   3  not logged in / token rejected  8  still running on EliteA (a run passed --timeout)
-  4  forbidden (403)            130  cancelled with Ctrl-C`;
+  4  forbidden (403)             10  needs the user's approval (inside Codex's sandbox)
+                                130  cancelled with Ctrl-C`;
 
 /** An error with the process exit code it should end with (cli.ts). */
 export class CliError extends Error {
