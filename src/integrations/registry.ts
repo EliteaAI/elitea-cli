@@ -3,8 +3,8 @@ import { codex } from "./codex.js";
 import type { Integration } from "./types.js";
 
 /**
- * Integrations offered by `launch`. Codex gets EliteA models only, without the EliteA agents
- * context (skill, commands, system prompt) Claude Code has (story #7561, open question 4: v3).
+ * Integrations offered by `launch`. Both get EliteA models and the EliteA context (session context,
+ * the elitea skill, the elitea-cli shim); only Claude Code has slash commands (#7928).
  */
 export const integrations: Integration[] = [claude, codex];
 

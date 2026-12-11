@@ -11,6 +11,7 @@ import {
   rmCommand,
   uploadCommand,
 } from "./commands/artifacts.js";
+import { checkCodexSandbox } from "./codexGate.js";
 import { SHELLS, completionScript } from "./commands/completion.js";
 import { configGetCommand, configListCommand, configSetCommand, configUnsetCommand } from "./commands/settings.js";
 import { loadConfig } from "./config.js";
@@ -135,6 +136,8 @@ function commandPath(action: Command): string {
 }
 
 program.hook("preAction", async (_root, action) => {
+  // #7928: inside Codex's sandbox only read commands run; the rest need an approved (escalated) run.
+  checkCodexSandbox(commandPath(action));
   setEnvFlag(nearest<string>(action, "env"));
   ctx.quiet = Boolean(nearest(action, "quiet"));
   ctx.yes = Boolean(nearest(action, "yes"));
@@ -1167,8 +1170,8 @@ program
   .addHelpText(
     "after",
     `
-Claude Code also gets EliteA agents, pipelines and chats (the elitea skill and /elitea:* commands).
-Codex gets EliteA models only.
+Both also get EliteA agents, pipelines and chats (the elitea skill); Claude Code also has /elitea:*
+commands. In Codex, commands other than reads ask for your approval.
 
 Examples:
   elitea-cli launch claude

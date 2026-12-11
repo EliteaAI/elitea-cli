@@ -1,7 +1,19 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ELITEA_PERMISSIONS } from "../src/integrations/claudePlugin.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claude } from "../src/integrations/claude.js";
-import { buildCodexCatalog, codex, codexArgs, pickTemplate } from "../src/integrations/codex.js";
+import {
+  buildCodexCatalog,
+  codex,
+  codexArgs,
+  codexContextArgs,
+  codexDeveloperInstructions,
+  pickTemplate,
+  userDeveloperInstructions,
+} from "../src/integrations/codex.js";
+import { sessionContext } from "../src/integrations/eliteaContext.js";
 import { findIntegration } from "../src/integrations/registry.js";
 import type { LaunchContext } from "../src/integrations/types.js";
 import { catalog, modelNamed } from "./fixtures.js";
@@ -198,13 +210,108 @@ describe("codex", () => {
     expect(args.slice(-2)).toEqual(["-m", "gpt-5.4"]);
   });
 
-  it("probes in the responses format and says it has no EliteA agents context", () => {
+  it("probes in the responses format and says it has the EliteA context (#7928 AC-1, AC-21)", () => {
     expect(codex.probe.path).toBe("/llm/v1/responses");
     expect(codex.probe.body("m")).toEqual({ model: "m", input: "ping", max_output_tokens: 16 });
-    expect(codex.launchNote).toMatch(/EliteA models only/);
+    expect(codex.launchNote).toBe("Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolkits and credentials.");
     expect(codex.versionPattern.exec("codex-cli 0.169.0")?.[1]).toBe("0.169.0");
+    expect(codex.minVersion).toBe("0.150.0");
+  });
+
+  describe("EliteA context (#7928)", () => {
+    let codexHome: string;
+    const savedHome = process.env.CODEX_HOME;
+    const savedPath = process.env.PATH;
+    beforeEach(async () => {
+      codexHome = await mkdtemp(join(tmpdir(), "elitea-cli-codex-home-"));
+      process.env.CODEX_HOME = codexHome;
+      process.env.PATH = "/usr/bin:/bin";
+    });
+    afterEach(async () => {
+      if (savedHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = savedHome;
+      process.env.PATH = savedPath;
+      await rm(codexHome, { recursive: true, force: true });
+    });
+
+    const withTools = (o: Partial<LaunchContext> = {}) =>
+      ctx({ tools: { shimDir: "/h/.elitea-cli/bin", pluginDir: "/h/.elitea-cli/claude-plugin" }, environment: "dev", projectName: "Team", userName: "Ada", ...o });
+
+    it("adds the context, the network profile and the token exclusion as -c overrides only", () => {
+      const args = codexContextArgs({ url: "https://dev.elitea.ai", developerInstructions: "DI" });
+      expect(args.slice(0, 2)).toEqual(["--enable", "network_proxy"]);
+      expect(args.filter((_, i) => args[i - 1] === "-c")).toEqual([
+        'developer_instructions="DI"',
+        'default_permissions="elitea-cli"',
+        'permissions.elitea-cli.extends=":workspace"',
+        "permissions.elitea-cli.network.enabled=true",
+        'permissions.elitea-cli.network.mode="limited"',
+        'permissions.elitea-cli.network.domains={ "dev.elitea.ai" = "allow" }',
+        'shell_environment_policy.exclude=["ELITEA_CLI_CODEX_TOKEN"]',
+      ]);
+    });
+
+    it("allows only the EliteA host, with its port", () => {
+      const args = codexContextArgs({ url: "https://elitea.example.com:8443", developerInstructions: "" });
+      expect(args).toContain('permissions.elitea-cli.network.domains={ "elitea.example.com:8443" = "allow" }');
+    });
+
+    it("prepare: shim on PATH, ELITEA_CLI_ENV, the skill inline, the user's args last; the token only for /llm", async () => {
+      const spec = await codexPrepareWithoutCatalog(withTools({ extraArgs: ["exec", "hi"] }));
+      expect(spec.env).toEqual({ ELITEA_CLI_CODEX_TOKEN: "pat-secret-token", PATH: "/h/.elitea-cli/bin:/usr/bin:/bin", ELITEA_CLI_ENV: "dev" });
+      expect(spec.args.slice(-2)).toEqual(["exec", "hi"]);
+      const di = spec.args.find((a) => a.startsWith("developer_instructions="))!;
+      const text = JSON.parse(di.slice("developer_instructions=".length)) as string;
+      expect(text).toMatch(/^You are running inside elitea-cli, connected to EliteA \(https:\/\/next\.elitea\.ai\)\.\nUser: Ada\. Active EliteA project: Team \(id 4\)\./);
+      expect(text).toContain("<elitea_skill>\n# EliteA via elitea-cli");
+      expect(text).toContain("## Approvals");
+      expect(text).not.toContain("pat-secret-token");
+      expect(spec.args.join(" ")).not.toContain("pat-secret-token");
+    });
+
+    it("keeps the user's own developer_instructions first (AC-3b)", async () => {
+      await writeFile(join(codexHome, "config.toml"), 'model = "x"\ndeveloper_instructions = "Always answer in uppercase."\n');
+      expect(await userDeveloperInstructions()).toBe("Always answer in uppercase.");
+      const spec = await codexPrepareWithoutCatalog(withTools());
+      const di = spec.args.find((a) => a.startsWith("developer_instructions="))!;
+      expect(JSON.parse(di.slice("developer_instructions=".length))).toMatch(/^Always answer in uppercase\.\n\nYou are running inside elitea-cli/);
+    });
+
+    it("ignores a missing or broken config.toml", async () => {
+      expect(await userDeveloperInstructions()).toBeUndefined();
+      await writeFile(join(codexHome, "config.toml"), "not = [toml");
+      expect(await userDeveloperInstructions()).toBeUndefined();
+    });
+
+    it("without tools (--check) adds no context (AC-17)", async () => {
+      const spec = await codexPrepareWithoutCatalog(ctx());
+      expect(spec.env).toEqual({ ELITEA_CLI_CODEX_TOKEN: "pat-secret-token" });
+      expect(spec.args.some((a) => a.startsWith("developer_instructions=") || a === "--enable")).toBe(false);
+    });
+
+    it("the developer instructions are the session context plus the Codex skill", () => {
+      const text = codexDeveloperInstructions({ url: "https://x", projectId: 7 });
+      expect(text.startsWith(sessionContext({ url: "https://x", projectId: 7 }))).toBe(true);
+      expect(text.endsWith("</elitea_skill>")).toBe(true);
+    });
   });
 });
+
+/** codex.prepare() without running the real `codex debug models --bundled`. */
+async function codexPrepareWithoutCatalog(c: LaunchContext) {
+  const dir = await mkdtemp(join(tmpdir(), "elitea-cli-fake-codex-"));
+  const bin = join(dir, "codex");
+  await writeFile(bin, `#!/bin/sh\necho '{"models":[{"slug":"gpt-5.4","context_window":1}]}'\n`, { mode: 0o755 });
+  const savedEliteaHome = process.env.ELITEA_CLI_HOME;
+  process.env.ELITEA_CLI_HOME = dir;
+  try {
+    return await codex.prepare({ ...c, bin });
+  } finally {
+    if (savedEliteaHome === undefined) delete process.env.ELITEA_CLI_HOME;
+    else process.env.ELITEA_CLI_HOME = savedEliteaHome;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 describe("claude metadata", () => {
   it("probes in the messages format with one output token", () => {

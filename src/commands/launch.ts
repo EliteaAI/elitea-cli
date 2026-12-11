@@ -5,7 +5,6 @@ import { select } from "@inquirer/prompts";
 import { updateEnvironment } from "../config.js";
 import { AuthError, type EliteaClient, type EliteaModel, type ModelCatalog } from "../elitea.js";
 import { CliError, EXIT, notFoundError } from "../errors.js";
-import { claude } from "../integrations/claude.js";
 import { writeClaudeTools } from "../integrations/claudePlugin.js";
 import { findIntegration, integrations } from "../integrations/registry.js";
 import type { Integration } from "../integrations/types.js";
@@ -106,6 +105,12 @@ export async function resolveModels(
 
 function redact(value: string): string {
   return value.length > 12 ? `${value.slice(0, 6)}…${value.slice(-4)}` : "***";
+}
+
+/** --print: the long inline skill text is shown by size, the rest as is (#7928 AC-20). */
+function printable(arg: string): string {
+  const m = /^developer_instructions=([\s\S]*)$/.exec(arg);
+  return m ? `developer_instructions=<EliteA session context and elitea skill, ${Buffer.byteLength(m[1]!)} bytes>` : arg;
 }
 
 function shellQuote(s: string): string {
@@ -266,7 +271,8 @@ export async function launchCommand(name: string | undefined, extraArgs: string[
     environment: session.temporary ? undefined : session.name,
     userName: session.env.user?.name,
     projectName,
-    tools: integration.name === claude.name ? await writeClaudeTools({ cliPath: fileURLToPath(import.meta.url) }) : undefined,
+    // The shim and (for Claude) the plugin; both agents get the EliteA context (#7928).
+    tools: await writeClaudeTools({ cliPath: fileURLToPath(import.meta.url) }),
   });
 
   if (opts.print) {
@@ -275,7 +281,7 @@ export async function launchCommand(name: string | undefined, extraArgs: string[
       if (v === undefined) console.log(`unset ${k}`);
       else console.log(`export ${k}=${shellQuote(v === session.token ? redact(v) : v)}`);
     }
-    console.log([bin, ...spec.args].map(shellQuote).join(" "));
+    console.log([bin, ...spec.args.map(printable)].map(shellQuote).join(" "));
     return EXIT.ok;
   }
 
