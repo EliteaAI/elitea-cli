@@ -1,6 +1,6 @@
 # elitea-cli
 
-Run Claude Code or Codex in any folder on top of [EliteA](https://next.elitea.ai): the models and
+Run Claude Code, Codex or GitHub Copilot CLI in any folder on top of [EliteA](https://next.elitea.ai): the models and
 the budget come from your EliteA project, so you need no API key of your own. Like
 `ollama launch`, but for EliteA.
 
@@ -8,7 +8,7 @@ the budget come from your EliteA project, so you need no API key of your own. Li
 
 ```sh
 npm install -g @eliteaai/elitea-cli
-elitea-cli launch claude     # or: elitea-cli launch codex
+elitea-cli launch claude     # or: elitea-cli launch codex, elitea-cli launch copilot
 ```
 
 The first `launch` logs you in when needed: it asks for your EliteA server URL, opens the token
@@ -27,8 +27,10 @@ Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolk
 Launching Codex CLI with GPT-5.4 (environment next.elitea.ai, project 12)
 ```
 
-You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1.284+ or
-[Codex CLI](https://github.com/openai/codex) 0.150.0+ (`npm install -g @openai/codex`).
+You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1.284+,
+[Codex CLI](https://github.com/openai/codex) 0.150.0+ (`npm install -g @openai/codex`) or
+[GitHub Copilot CLI](https://github.com/github/copilot-cli) 1.0.122+ (`npm install -g @github/copilot`;
+tested with 1.0.125).
 
 ## Commands at a glance
 
@@ -1069,11 +1071,12 @@ elitea-cli completion fish > ~/.config/fish/completions/elitea-cli.fish         
 elitea-cli completion powershell >> $PROFILE                                         # PowerShell
 ```
 
-## Launching Claude Code and Codex
+## Launching Claude Code, Codex and GitHub Copilot CLI
 
 ```sh
 elitea-cli launch claude                         # pick models on first run, then start
 elitea-cli launch codex                          # the same for Codex
+elitea-cli launch copilot                        # the same for GitHub Copilot CLI (alias github-copilot)
 elitea-cli launch claude -m <model>              # use this model (saved for next time)
 elitea-cli launch claude --pick                  # choose models again
 elitea-cli launch codex -p "Team project"        # another project for this launch only
@@ -1081,6 +1084,7 @@ elitea-cli launch claude --check                 # test token, models and one mo
 elitea-cli launch claude --print                 # show the env and command, don't start
 elitea-cli launch claude -- -p "explain this repo"       # everything after -- goes to the agent
 elitea-cli launch codex -- exec "fix the failing test"
+elitea-cli launch copilot -- -p "explain this repo"
 ```
 
 | Option | Meaning |
@@ -1095,7 +1099,7 @@ elitea-cli launch codex -- exec "fix the failing test"
 | `-- <args>` | Passed to the agent unchanged |
 
 The model you choose is remembered per agent and project. elitea-cli never writes to `~/.claude`,
-`~/.codex` or your shell profile: everything is passed to the agent for this run only, so your own
+`~/.codex`, `~/.copilot` or your shell profile: everything is passed to the agent for this run only, so your own
 Claude Code or Codex setup works unchanged after the session.
 
 ### Claude Code
@@ -1122,6 +1126,22 @@ before anything other than a read (see [EliteA agents inside Codex](#elitea-agen
 What you don't get: slash commands (`/elitea:*` are Claude Code only; ask in plain words instead).
 Codex's image generation tool is turned off (EliteA's deployments refuse it).
 
+### GitHub Copilot CLI
+
+What you get: Copilot CLI on your project's models through EliteA's `/llm/v1` (responses API), with
+its tools, file edits and approvals working as usual. `/model` lists only the project's models
+(every one, the OpenAI ones first: EliteA translates the format, so Claude models work too). No
+GitHub sign-in or Copilot licence is needed, and Copilot runs in offline mode, so no request goes to
+GitHub. You also get the EliteA context: your user and project, the `elitea` skill and the
+`/elitea:*` commands, so Copilot can list, run, create and change your EliteA agents, pipelines,
+chats, toolkits and credentials, asking you before anything other than a read (see
+[EliteA agents inside Copilot](#elitea-agents-inside-copilot)).
+
+What you don't get: GitHub-hosted models (`/model` shows them as unavailable), Copilot Fusion
+(auto model), and everything offline mode turns off: GitHub sign-in, the GitHub MCP server, web
+tools, delegating to Copilot cloud agent, sharing to GitHub and auto-update. Copilot's folder-trust
+prompt is yours to answer.
+
 ### Before the agent starts
 
 `launch` checks, in this order, and starts nothing when one fails:
@@ -1129,7 +1149,7 @@ Codex's image generation tool is turned off (EliteA's deployments refuse it).
 | Check | Message | Exit |
 |---|---|---|
 | The agent is installed | `<agent> is not installed. Install it with: …` | 1 |
-| It is the tested version or newer (Claude Code 2.1.284, Codex 0.150.0) | `<agent> <v> is older than the oldest tested version …` | 1 |
+| It is the tested version or newer (Claude Code 2.1.284, Codex 0.150.0, Copilot CLI 1.0.122) | `<agent> <v> is older than the oldest tested version …` | 1 |
 | You are logged in | In a terminal: the login flow, then the launch goes on. Otherwise: `Not logged in — run elitea-cli login or set ELITEA_CLI_URL and ELITEA_CLI_TOKEN` | 3 |
 | The token still works | `Your ELITEA token for <environment> has expired — run elitea-cli login` | 3 |
 | The project has models | `No models in project <id> work with <agent>. Ask your project admin to add a model.` | 1 |
@@ -1163,6 +1183,7 @@ export ELITEA_CLI_URL=https://next.elitea.ai ELITEA_CLI_TOKEN="$ELITEA_PAT" ELIT
 elitea-cli launch claude --check -m global.anthropic.claude-sonnet-5-5       # smoke test
 elitea-cli launch claude -m global.anthropic.claude-sonnet-5-5 -- -p "Summarize the changes in this PR"
 elitea-cli launch codex -m global.openai.gpt-5.6-terra -- exec "fix the failing test"   # file edits allowed
+elitea-cli launch copilot -m global.openai.gpt-5.6-terra -- -p "explain this repo"
 ```
 
 ## Environments
@@ -1196,6 +1217,11 @@ In CI, no saved config is needed: `ELITEA_CLI_URL=https://<your-server> ELITEA_C
   `~/.elitea-cli/codex-models.json`). It also gets the EliteA context (above) through more `-c`
   overrides. `~/.codex/config.toml` is never changed; it is read only to keep your own
   `developer_instructions`.
+- **GitHub Copilot CLI** gets environment variables and flags: `COPILOT_PROVIDERS_CONFIG` names
+  `~/.elitea-cli/copilot-providers.json` (an `openai` provider at `<eliteA>/llm/v1`, responses API,
+  the `X-Project-Id` header and your project's models; no token in it), the token in
+  `COPILOT_PROVIDER_API_KEY`, `COPILOT_OFFLINE=true` and `--model elitea/<model>`. It also gets the
+  EliteA context (below) through `--plugin-dir`. Nothing is written to `~/.copilot`.
 
 The token is stored in the OS keychain (falls back to `~/.elitea-cli/credentials.json`, mode 0600).
 
@@ -1286,6 +1312,56 @@ so read commands fail with `Cannot reach <server>`; leave them out. With
 Codex 0.150.0 or newer is needed (older versions hang in the sandbox with a network profile).
 
 The sandbox check helps Codex ask at the right time; it is not a security boundary. It is the
+same level of protection as the permission rules in Claude Code.
+
+## EliteA agents inside Copilot
+
+`elitea-cli launch copilot` gives GitHub Copilot CLI the same EliteA context: your user, project
+and server, the `elitea` skill and the `/elitea:*` commands. Ask in plain words:
+
+```
+> which EliteA project are we in?
+> what agents do we have?
+> ask the Attach 2 agent to review src/payments/refund.ts
+> /elitea:chat "Attach 2" and now check the tests too
+> delete the EliteA chat "Release notes"
+```
+
+Read commands run at once: `status`, `projects`, `models`, `env list`, and `list`, `get`,
+`versions`, `types`, `tools`, `files`, `show`, `ls` and `validate` of agents, pipelines, skills,
+toolkits, credentials, chats and artifacts (also when piped into `head`, `grep`, `jq` and similar
+filters). Every other `elitea-cli` command shows Copilot's approval prompt with the exact command,
+**every time**: running or chatting with an agent, pipeline or skill, creating, changing or deleting
+anything, `api`, `login`, and `env`/`config` changes. The prompt has no "for the session" choice, so
+approving one command never lets the next one run unasked. "No" means it does not run and nothing
+changes on EliteA.
+
+In `copilot -p` (non-interactive, after `--`) Copilot can't ask: read commands run, every other
+elitea-cli command is denied and Copilot says it didn't run. With `--allow-all-tools` (or
+`--allow-all`, `--yolo`) after `--`, those commands follow Copilot's own rule and **run without
+asking**, so use it only for prompts you trust:
+
+```sh
+elitea-cli launch copilot -- -p "what agents do we have?"                      # reads only
+elitea-cli launch copilot -- -p "create the agent in agent.json" --allow-all-tools   # runs and changes too
+```
+
+If the folder has its own `elitea` skill (`.github/skills/elitea/`, `.claude/skills/elitea/` or
+`.agents/skills/elitea/`), Copilot uses it instead of elitea-cli's; `launch` says so before starting.
+
+What `launch` adds (nothing is written into `~/.copilot`, `.github/` or the repo):
+- `--plugin-dir ~/.elitea-cli/copilot-plugin`: the `elitea` skill, the `/elitea:*` commands and two
+  hooks that run the `elitea-cli` shim: `sessionStart` gives Copilot your server, user and project
+  (`ELITEA_CLI_COPILOT_CONTEXT`), and `PreToolUse` lets read commands run and asks for the rest
+  (`ELITEA_CLI_COPILOT_WRITES` says whether `-p --allow-all-tools` was given);
+- the provider (see [How it works](#how-it-works)); your own `COPILOT_PROVIDER_*`, `COPILOT_MODEL`
+  and `COPILOT_PROVIDERS_CONFIG` are unset for the session, so a saved `providers.json` or your own
+  BYOK provider is not used (`--print` shows each one);
+- the token stays out of Copilot's shell: Copilot never passes `COPILOT_PROVIDER_*` variables to
+  the commands it runs, and the shim reads its own token from the store;
+- `PATH` and `ELITEA_CLI_ENV`: the same `elitea-cli` shim as for Claude Code.
+
+The permission hook helps Copilot ask at the right time; it is not a security boundary. It is the
 same level of protection as the permission rules in Claude Code.
 
 ## Environment

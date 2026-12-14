@@ -1,10 +1,10 @@
 /**
  * The EliteA context every launched agent gets (#7928 open question 5): the elitea skill text, the
- * session context and the read/ask command lists. One source for Claude Code and Codex (and later
- * Copilot, story 08); only the wording about the shell tool, long runs and approvals differs.
+ * session context and the read/ask command lists. One source for Claude Code, Codex and GitHub
+ * Copilot CLI (#7929); only the wording about the shell tool, long runs and approvals differs.
  */
 
-export type AgentKind = "claude" | "codex";
+export type AgentKind = "claude" | "codex" | "copilot";
 
 interface AgentWording {
   /** What the agent calls its shell tool. */
@@ -38,7 +38,47 @@ const WORDING: Record<AgentKind, AgentWording> = {
     skillsAsk: "Each of these except `skills files` needs the user's approval (see Approvals).",
     theseAsk: "Each of these needs the user's approval (see Approvals):",
   },
+  copilot: {
+    shell: "the bash tool",
+    longRun: 'run it with `mode: "async"` and poll it with `read_bash` until it finishes (up to 600000 ms)',
+    longRunSentence: 'Run it with `mode: "async"` and poll it with `read_bash` until it finishes (up to 600000 ms)',
+    eachAsks: "Each one shows the user an approval prompt when you run it (see Approvals): that is expected.",
+    skillsAsk: "Each of these except `skills files` shows the user an approval prompt (see Approvals).",
+    theseAsk: "Each of these shows the user an approval prompt when you run it (see Approvals):",
+  },
 };
+
+/**
+ * Copilot only (#7929 AC-14, AC-15): elitea-cli's preToolUse hook lets read commands run and asks the
+ * user about every other elitea-cli command, every time (the hook's prompt has no "for the session").
+ */
+const COPILOT_APPROVALS = `
+## Approvals
+
+Only read commands run with no approval: \`status\`, \`projects\`, \`models\`, \`env list\`, and \`list\`,
+\`get\`, \`versions\`, \`types\`, \`tools\`, \`files\`, \`show\`, \`ls\`, \`validate\` of agents, pipelines, skills,
+toolkits, credentials, chats and artifacts. Every other elitea-cli command runs an agent, pipeline or
+skill, changes EliteA, or writes local files: Copilot shows the user the exact command and asks
+before it runs. Give the bash call a \`description\` that names what it does and the exact item, e.g.
+"Delete EliteA chat 5821 (Release notes)".
+- The same goes for the commands not covered above: \`pipelines get\`, \`pipelines versions\` (read,
+  as for agents), \`pipelines delete\`, \`pipelines version create\`, \`pipelines version default\`,
+  \`pipelines skills\` (they work like the \`agents\` ones), \`skills version default\`,
+  \`credentials update\`, \`credentials delete\`. Never run \`login\`, \`logout\`, \`project\`, \`launch\`,
+  \`api\`, \`env add\`, \`env use\`, \`env remove\`, \`config set\` or \`config unset\` unless the user asks
+  for exactly that. \`agents edit\` and \`pipelines edit\` need a terminal: use get → file → update.
+- Run elitea-cli alone, as the first word of the command: no \`cd … &&\`, \`;\`, \`$(…)\` or redirects
+  around it, so the user sees exactly what runs. Use the command's own flags (\`--search\`, \`--type\`,
+  \`--limit\`) rather than a pipe. A read command in any other shape (\`get … > <file>\` too) shows the
+  approval prompt: that is expected.
+- The user declined, or "Denied by preToolUse hook" → it did not run and nothing changed on
+  EliteA. Say so; don't retry, and don't try another way to run it.
+- "unable to ask user for confirmation" or "no one to approve" → this is a non-interactive run
+  (\`copilot -p\`): runs and changes can't happen here unless the user started it with
+  \`--allow-all-tools\`. Tell the user to ask in an interactive Copilot session.
+- Always call the \`elitea-cli\` command itself: never through \`node\`, \`env\`, \`sh -c\` or another
+  wrapper, never by reading elitea-cli's config or token files, never with curl to the EliteA API.
+`;
 
 /**
  * Codex only (#7928 AC-12, AC-13, AC-13a, AC-13b): read commands run inside Codex's sandbox; every
@@ -364,10 +404,10 @@ ${t.theseAsk}
 /** The elitea skill for one agent. Claude's text is the SKILL.md body unchanged (#7928 AC-18). */
 export function skillBody(agent: AgentKind): string {
   const text = body(WORDING[agent]);
-  if (agent !== "codex") return text;
+  if (agent === "claude") return text;
   // After every section that names a command, before "Using the answer".
   const at = text.indexOf("\n## Using the answer");
-  return text.slice(0, at) + CODEX_APPROVALS + text.slice(at);
+  return text.slice(0, at) + (agent === "codex" ? CODEX_APPROVALS : COPILOT_APPROVALS) + text.slice(at);
 }
 
 /** Always-present session context; the agent list is fetched by the skill when needed. */

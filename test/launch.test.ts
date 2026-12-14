@@ -28,6 +28,7 @@ import { tokenStore } from "../src/credentials.js";
 import { EXIT, exitCodeOf } from "../src/errors.js";
 import { claude } from "../src/integrations/claude.js";
 import { codex } from "../src/integrations/codex.js";
+import { copilot } from "../src/integrations/copilot.js";
 import { catalog } from "./fixtures.js";
 
 const URL_ = "https://elitea.test";
@@ -96,7 +97,7 @@ beforeEach(async () => {
   process.env.ELITEA_CLI_HOME = join(dir, "home");
   process.env.ELITEA_CLI_NO_KEYCHAIN = "1";
   process.env.PATH = `${join(dir, "bin")}:/usr/bin:/bin`;
-  for (const v of ["ELITEA_CLI_URL", "ELITEA_CLI_TOKEN", "ELITEA_CLI_PROJECT", "ELITEA_CLI_ENV", "CI", "FAKE_EXIT", "CODEX_HOME"]) delete process.env[v];
+  for (const v of ["ELITEA_CLI_URL", "ELITEA_CLI_TOKEN", "ELITEA_CLI_PROJECT", "ELITEA_CLI_ENV", "CI", "FAKE_EXIT", "CODEX_HOME", "COPILOT_MODEL", "COPILOT_PROVIDER_BASE_URL"]) delete process.env[v];
   logs = [];
   errors = [];
   calls = [];
@@ -108,6 +109,7 @@ beforeEach(async () => {
   tty(false);
   await fakeAgent("claude", "2.1.285 (Claude Code)");
   await fakeAgent("codex", "codex-cli 0.177.0");
+  await fakeAgent("copilot", "GitHub Copilot CLI 1.0.125.");
   vi.spyOn(console, "log").mockImplementation((...a) => void logs.push(a.join(" ")));
   vi.spyOn(console, "error").mockImplementation((...a) => void errors.push(a.join(" ")));
 });
@@ -333,5 +335,87 @@ describe("the user's own setup is never written (AC-4)", () => {
     expect(args[args.indexOf("--enable") + 1]).toBe("network_proxy");
     const fs = await import("node:fs/promises");
     expect(await fs.readdir(join(dir, "home"))).toContain("codex-models.json");
+  });
+});
+
+describe("launch copilot (#7929)", () => {
+  it("launch without a name lists copilot next to claude and codex (AC-1)", async () => {
+    expect(await launchCommand(undefined, [], {})).toBe(EXIT.usage);
+    expect(logs.join("\n")).toMatch(/codex\s+Codex CLI\n  copilot \(github-copilot\)  GitHub Copilot CLI/);
+  });
+
+  it("starts Copilot on the chosen model, with the context and the user's args last (AC-2, AC-8)", async () => {
+    await loggedIn();
+    process.env.COPILOT_MODEL = "gpt-5.4";
+    process.env.COPILOT_PROVIDER_BASE_URL = "https://my-own.example/v1";
+    expect(await launchCommand("github-copilot", ["-p", "explain this repo"], { model: "global.openai.gpt-5.6-terra" })).toBe(0);
+    const args = await agentArgs("copilot");
+    expect(args).toEqual(["--model", "elitea/global.openai.gpt-5.6-terra", "--plugin-dir", join(dir, "home", "copilot-plugin"), "-p", "explain this repo"]);
+    const env = await readFile(join(dir, "copilot.env"), "utf8");
+    // The user's own provider and model never reach the session (AC-18).
+    expect(env).not.toContain("COPILOT_MODEL=");
+    expect(env).not.toContain("my-own.example");
+    expect(env).toContain(`COPILOT_PROVIDERS_CONFIG=${join(dir, "home", "copilot-providers.json")}`);
+    expect(env).toContain("COPILOT_OFFLINE=true");
+    expect(errors[1]).toBe("Launching GitHub Copilot CLI with GPT-5.6-Terra (environment test, project 4)");
+    expect((await loadConfig()).environments.test!.integrations.copilot).toEqual({ model: "global.openai.gpt-5.6-terra" });
+  });
+
+  it("first launch asks the one model question, an OpenAI model preselected (AC-3)", async () => {
+    await loggedIn();
+    tty(true);
+    await launchCommand("copilot", [], {});
+    expect(prompts.asked).toEqual(["Model for GitHub Copilot CLI: every request of the session"]);
+    expect((await agentArgs("copilot"))[1]).toBe("elitea/global.openai.gpt-5.6-terra");
+  });
+
+  it("not installed, too old, or no models → the story's message, exit 1, nothing started (AC-4, AC-5, AC-5a)", async () => {
+    await loggedIn();
+    await rm(join(dir, "bin", "copilot"));
+    let err = await failure(launchCommand("copilot", [], {}));
+    expect(err?.message).toBe("GitHub Copilot CLI is not installed. Install it with:\n  npm install -g @github/copilot");
+    await fakeAgent("copilot", "GitHub Copilot CLI 1.0.100.");
+    err = await failure(launchCommand("copilot", [], {}));
+    expect(err?.message).toBe(`GitHub Copilot CLI 1.0.100 is older than the oldest tested version ${copilot.minVersion}. Update it:\n  npm install -g @github/copilot`);
+    await fakeAgent("copilot", "GitHub Copilot CLI 1.0.125.");
+    w.catalogs[P] = { items: [] };
+    err = await failure(launchCommand("copilot", [], {}));
+    expect(err?.message).toBe("No models in project 4 work with GitHub Copilot CLI. Ask your project admin to add a model.");
+    expect(exitCodeOf(err)).toBe(EXIT.general);
+    expect(await agentRan("copilot")).toBe(false);
+  });
+
+  it("--check probes /llm/v1/responses and starts nothing (AC-7)", async () => {
+    await loggedIn();
+    expect(await launchCommand("copilot", [], { check: true, model: "global.openai.gpt-5.6-terra" })).toBe(0);
+    expect(calls.at(-1)).toMatchObject({ method: "POST", path: "/llm/v1/responses", headers: { "X-Project-Id": "4" } });
+    expect(logs.at(-1)).toMatch(/^OK global\.openai\.gpt-5\.6-terra \d+ ms$/);
+    expect(await agentRan("copilot")).toBe(false);
+  });
+
+  it("--print redacts the token and shows every variable set or unset (AC-16, AC-18)", async () => {
+    await loggedIn();
+    expect(await launchCommand("copilot", [], { print: true, model: "global.openai.gpt-5.6-terra" })).toBe(0);
+    const out = logs.join("\n");
+    expect(out).not.toContain(TOKEN);
+    expect(out).toContain("export COPILOT_PROVIDER_API_KEY='tok-01…cdef'");
+    expect(out).toContain("unset COPILOT_PROVIDER_BEARER_TOKEN");
+    expect(out).toContain("unset COPILOT_MODEL");
+    expect(await agentRan("copilot")).toBe(false);
+  });
+
+  it("a repo's own elitea skill is announced before starting (AC-13b)", async () => {
+    await loggedIn();
+    const cwd = process.cwd();
+    const repo = join(dir, "repo");
+    await import("node:fs/promises").then((fs) => fs.mkdir(join(repo, ".github", "skills", "elitea"), { recursive: true }));
+    await writeFile(join(repo, ".github", "skills", "elitea", "SKILL.md"), "---\nname: elitea\n---\n");
+    process.chdir(repo);
+    try {
+      await launchCommand("copilot", [], { model: "global.openai.gpt-5.6-terra" });
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(errors).toContain("This folder has its own 'elitea' skill; Copilot will use it instead of elitea-cli's.");
   });
 });

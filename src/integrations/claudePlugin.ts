@@ -43,7 +43,8 @@ export const PLUGIN_JSON = {
 
 const SKILL = SKILL_FRONTMATTER + skillBody("claude");
 
-const COMMANDS: Record<string, string> = {
+/** The /elitea:* slash commands; Copilot loads the same files from its plugin (#7929). */
+export const COMMANDS: Record<string, string> = {
   "agents.md": `---
 description: List EliteA agents and pipelines in the active project
 argument-hint: "[search text] [--project <id|name>]"
@@ -98,6 +99,17 @@ export function pluginFiles(): Record<string, string> {
   };
 }
 
+/** Writes a plugin directory that is ours alone, dropping files an older elitea-cli generated. */
+export async function writePluginDir(pluginDir: string, files: Record<string, string>): Promise<void> {
+  for (const [path, content] of Object.entries(files)) {
+    await writeFileAtomic(join(pluginDir, path), content);
+  }
+  for (const entry of await readdir(pluginDir, { recursive: true, withFileTypes: true })) {
+    const path = relative(pluginDir, join(entry.parentPath, entry.name)).split(sep).join("/");
+    if (entry.isFile() && !(path in files)) await rm(join(pluginDir, path), { force: true });
+  }
+}
+
 export async function writeClaudeTools(
   opts: { home?: string; nodePath?: string; cliPath: string },
 ): Promise<ClaudeTools> {
@@ -108,15 +120,7 @@ export async function writeClaudeTools(
   const shim = join(shimDir, "elitea-cli");
   await writeFileAtomic(shim, shimScript(opts.nodePath ?? process.execPath, opts.cliPath), { mode: 0o755 });
   await chmod(shim, 0o755);
-  const files = pluginFiles();
-  for (const [path, content] of Object.entries(files)) {
-    await writeFileAtomic(join(pluginDir, path), content);
-  }
-  // The directory is ours alone: drop files an older elitea-cli generated (e.g. renamed commands).
-  for (const entry of await readdir(pluginDir, { recursive: true, withFileTypes: true })) {
-    const path = relative(pluginDir, join(entry.parentPath, entry.name)).split(sep).join("/");
-    if (entry.isFile() && !(path in files)) await rm(join(pluginDir, path), { force: true });
-  }
+  await writePluginDir(pluginDir, pluginFiles());
   return { shimDir, pluginDir };
 }
 

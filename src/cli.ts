@@ -12,6 +12,7 @@ import {
   uploadCommand,
 } from "./commands/artifacts.js";
 import { checkCodexSandbox } from "./codexGate.js";
+import { COPILOT_HOOK_COMMAND, runCopilotHook } from "./copilotGate.js";
 import { SHELLS, completionScript } from "./commands/completion.js";
 import { configGetCommand, configListCommand, configSetCommand, configUnsetCommand } from "./commands/settings.js";
 import { loadConfig } from "./config.js";
@@ -86,7 +87,7 @@ import {
 import { runCommand } from "./commands/run.js";
 import { subagentAddCommand, subagentListCommand, subagentRemoveCommand } from "./commands/subagents.js";
 import { envAddCommand, envListCommand, envRemoveCommand, envUseCommand } from "./commands/env.js";
-import { launchCommand } from "./commands/launch.js";
+import { integrationList, launchCommand } from "./commands/launch.js";
 import { loginCommand, logoutCommand } from "./commands/login.js";
 import { modelsCommand } from "./commands/models.js";
 import { projectCommand, projectsCommand } from "./commands/project.js";
@@ -110,6 +111,9 @@ function globalOptions(cmd: Command): Command {
     .option("--no-color", "no ANSI colours (also NO_COLOR)")
     .option("--debug", "log each request (secrets masked) and the stack on failure to stderr");
 }
+
+// #7929: the elitea plugin's hooks in GitHub Copilot CLI; answered before commander, no login needed.
+if (process.argv[2] === COPILOT_HOOK_COMMAND) process.exit(await runCopilotHook(process.argv[3]));
 
 const program = globalOptions(
   new Command()
@@ -1213,9 +1217,9 @@ artifactOutput(
 
 program
   .command("launch")
-  .argument("[integration]", "claude or codex")
+  .argument("[integration]", "claude, codex or copilot")
   .argument("[args...]", "arguments for the agent, after --")
-  .description("Start Claude Code or Codex with EliteA as the model provider (your project's models and budget)")
+  .description("Start Claude Code, Codex or GitHub Copilot CLI with EliteA as the model provider (your project's models and budget)")
   .addOption(envOption())
   .option("-p, --project <id|name>", "use this project for this launch only (the active one stays)")
   .option("-m, --model <name>", "model to use (saved for next time)")
@@ -1226,14 +1230,18 @@ program
   .addHelpText(
     "after",
     `
-Both also get EliteA agents, pipelines and chats (the elitea skill); Claude Code also has /elitea:*
-commands. In Codex, commands other than reads ask for your approval.
+Integrations:
+${integrationList()}
+
+All three also get EliteA agents, pipelines and chats (the elitea skill); Claude Code and Copilot
+also have /elitea:* commands. Commands other than reads ask for your approval.
 
 Examples:
   elitea-cli launch claude
   elitea-cli launch codex -m global.openai.gpt-5.6-terra
   elitea-cli launch claude -- -p "explain this repo"
   elitea-cli launch codex -- exec "fix the failing test"
+  elitea-cli launch copilot -- -p "explain this repo"
   elitea-cli launch claude --check
 
 Exit codes: the agent's own exit code once it started; before that 1 (not installed, too old,
