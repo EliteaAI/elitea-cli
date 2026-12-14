@@ -7,6 +7,7 @@ import { AuthError, type EliteaClient, type EliteaModel, type ModelCatalog } fro
 import { CliError, EXIT, notFoundError } from "../errors.js";
 import { writeClaudeTools } from "../integrations/claudePlugin.js";
 import { findIntegration, integrations } from "../integrations/registry.js";
+import { repoEliteaSkill } from "../integrations/copilot.js";
 import type { Integration } from "../integrations/types.js";
 import { defaultFastModel, defaultModelFor, findModel, isAnthropicModel, isOpenAIModel } from "../models.js";
 import { findExecutable, mergeEnv, runForeground } from "../process.js";
@@ -207,10 +208,17 @@ async function probe(client: EliteaClient, integration: Integration, projectId: 
   return EXIT.general;
 }
 
+/** One line per integration, for `launch` and `launch --help` (#7929 AC-1). */
+export function integrationList(): string {
+  const label = (i: Integration) => i.listLabel ?? i.name;
+  const width = Math.max(10, ...integrations.map((i) => label(i).length));
+  return integrations.map((i) => `  ${label(i).padEnd(width)}  ${i.displayName}`).join("\n");
+}
+
 export async function launchCommand(name: string | undefined, extraArgs: string[], opts: LaunchOptions): Promise<number> {
   if (!name) {
     console.log("Usage: elitea-cli launch <integration> [options] [-- agent args]\n\nIntegrations:");
-    for (const i of integrations) console.log(`  ${i.name.padEnd(10)} ${i.displayName}`);
+    console.log(integrationList());
     return EXIT.usage;
   }
   const integration = findIntegration(name);
@@ -287,6 +295,10 @@ export async function launchCommand(name: string | undefined, extraArgs: string[
 
   const fast = integration.usesFastModel && fastModel.name !== model.name ? `, fast: ${fastModel.display_name}` : "";
   if (integration.launchNote) console.error(integration.launchNote);
+  // #7929 AC-13b: Copilot prefers a project skill over the plugin's one of the same name.
+  if (integration.name === "copilot" && repoEliteaSkill()) {
+    console.error("This folder has its own 'elitea' skill; Copilot will use it instead of elitea-cli's.");
+  }
   console.error(`Launching ${integration.displayName} with ${model.display_name}${fast} (environment ${session.name}, project ${projectId})`);
   return runForeground(bin, spec.args, mergeEnv(process.env, spec.env));
 }

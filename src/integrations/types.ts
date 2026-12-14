@@ -34,6 +34,8 @@ export interface Integration {
   name: string;
   aliases: string[];
   displayName: string;
+  /** How `launch` lists it, when not just the name (e.g. "copilot (github-copilot)"). */
+  listLabel?: string;
   /** Which model family the agent is built around; drives default model choice. */
   family: "anthropic" | "openai";
   /** Whether the agent uses a separate small model (Claude Code's haiku slot). */
