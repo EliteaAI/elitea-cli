@@ -2,6 +2,7 @@ import type { AgentVersion, EliteaAgentDetails } from "../elitea.js";
 import { usageError } from "../errors.js";
 import { formatTable, parseFormat, printData } from "../output.js";
 import { type ItemKind, resolveAgent, resolveVersion } from "../resolve.js";
+import { isSubagentTool, subagentLabel, subagentsOf } from "../subagentsCore.js";
 import { projectSession } from "./common.js";
 
 export interface GetOptions {
@@ -37,7 +38,8 @@ export function formatAgentDetails(
   const pipeline = (version.agent_type ?? agent.agent_type) === "pipeline";
   const defaultVersion = agent.versions.find((v) => v.id === agent.version_details?.id);
   const tags = (version.tags ?? agent.tags ?? []).map((t) => t.name);
-  const tools = (version.tools ?? []).map((t) => `${t.toolkit_name ?? t.name ?? "?"} (${t.type ?? "?"})`);
+  const tools = (version.tools ?? []).filter((t) => !isSubagentTool(t)).map((t) => `${t.toolkit_name ?? t.name ?? "?"} (${t.type ?? "?"})`);
+  const subagents = subagentsOf(version.tools).map(subagentLabel);
   const variables = (version.variables ?? []).map((v) => (v.value === undefined || v.value === "" ? v.name : `${v.name}=${String(v.value)}`));
   const starters = (version.conversation_starters ?? []).map((s) => (typeof s === "string" ? s : JSON.stringify(s)));
   const instructions = version.instructions ?? "";
@@ -53,6 +55,7 @@ export function formatAgentDetails(
     `Version:         ${version.name} (${version.id})${version.status ? ` — ${version.status}` : ""}`,
     `Model:           ${version.llm_settings?.model_name || "(project default)"}`,
     `Toolkits:        ${listOrNone(tools)}`,
+    ...(pipeline && subagents.length === 0 ? [] : [`Sub-agents:      ${listOrNone(subagents)}`]),
     `Skills:          ${listOrNone(skills.map((s) => s.name))}`,
     `Variables:       ${listOrNone(variables)}`,
     `Starters:        ${listOrNone(starters)}`,

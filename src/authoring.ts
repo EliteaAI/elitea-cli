@@ -3,6 +3,7 @@ import { colorEnabled } from "./context.js";
 import { type AgentVersion, EliteaError, type PipelineIssue, type PipelineValidation } from "./elitea.js";
 import { CliError, EXIT, usageError } from "./errors.js";
 import type { ItemKind } from "./resolve.js";
+import { type Subagent, isSubagentTool, subagentLabel, subagentsOf } from "./subagentsCore.js";
 import { selectedNames } from "./toolkitsCore.js";
 
 /**
@@ -167,17 +168,54 @@ export interface FileTool {
 }
 
 /**
+ * A sub-agent entry of a version file (`type: application`): the child agent and, when given, its
+ * version. Matched by the child, never by the entry's `id` (a platform tool row).
+ */
+export interface FileSubagent {
+  agentId: number;
+  versionId?: number;
+  label: string;
+}
+
+/** The file's `tools`, split: toolkits (by toolkit id) and sub-agents (by child agent). */
+export interface FileTools {
+  toolkits: FileTool[];
+  subagents: FileSubagent[];
+}
+
+/**
  * The file's `tools` list (AC-8b), checked before anything is sent: a list of entries with a
  * toolkit `id`; `settings.selected_tools` picks the version's tools of that toolkit. Only the id and
  * the selection are used — the toolkit's other settings belong to the toolkit (`toolkits update`).
+ * An entry of type `application` is a sub-agent: `settings.application_id` (and
+ * `application_version_id`) name it, and it goes through the sub-agent endpoint, which checks for
+ * cycles and nesting depth — the toolkit endpoint would link it unchecked.
  * `undefined` when the file has no `tools` key: the attached toolkits stay as they are (AC-8a).
  */
-export function parseFileTools(tools: unknown, source: string): FileTool[] | undefined {
+export function parseFileTools(tools: unknown, source: string): FileTools | undefined {
   if (tools === undefined) return undefined;
-  if (tools === null) return [];
+  if (tools === null) return { toolkits: [], subagents: [] };
   if (!Array.isArray(tools)) throw usageError(`${source}: tools must be a list of {id, settings} entries, as \`get -o json\` prints it`);
   const seen = new Set<number>();
-  return tools.map((t, i) => {
+  const seenAgents = new Set<number>();
+  const out: FileTools = { toolkits: [], subagents: [] };
+  tools.forEach((t, i) => {
+    if (isObject(t) && isSubagentTool(t)) {
+      const s = isObject(t.settings) ? t.settings : {};
+      const agentId = s.application_id;
+      if (!Number.isInteger(agentId) || (agentId as number) <= 0) {
+        throw usageError(`${source}: tools[${i}] is a sub-agent (type application) without settings.application_id — the agent's id (see \`elitea-cli agents\`)`);
+      }
+      const versionId = s.application_version_id;
+      if (versionId !== undefined && versionId !== null && (!Number.isInteger(versionId) || (versionId as number) <= 0)) {
+        throw usageError(`${source}: tools[${i}].settings.application_version_id must be a version id`);
+      }
+      if (seenAgents.has(agentId as number)) throw usageError(`${source}: sub-agent ${String(agentId)} is listed twice in tools`);
+      seenAgents.add(agentId as number);
+      const name = typeof t.name === "string" && t.name ? t.name : `agent ${String(agentId)}`;
+      out.subagents.push({ agentId: agentId as number, ...(typeof versionId === "number" ? { versionId } : {}), label: name });
+      return;
+    }
     if (!isObject(t) || !Number.isInteger(t.id)) {
       throw usageError(`${source}: tools[${i}] has no toolkit id — each entry needs "id" (see \`elitea-cli toolkits list\`)`);
     }
@@ -186,8 +224,59 @@ export function parseFileTools(tools: unknown, source: string): FileTool[] | und
     seen.add(id);
     const raw = isObject(t.settings) ? t.settings.selected_tools : undefined;
     if (raw !== undefined && raw !== null && !Array.isArray(raw)) throw usageError(`${source}: tools[${i}].settings.selected_tools must be a list of tool names`);
-    return { id, label: toolLabel(t), ...(Array.isArray(raw) ? { selected: selectedNames({ selected_tools: raw }) } : {}) };
+    out.toolkits.push({ id, label: toolLabel(t), ...(Array.isArray(raw) ? { selected: selectedNames({ selected_tools: raw }) } : {}) });
   });
+  return out;
+}
+
+/** What a file's sub-agents change: links to remove, to add, and links moved to another version. */
+export interface SubagentPlan {
+  detach: Subagent[];
+  /** `versionId` undefined = the child's default version (looked up before sending). */
+  attach: FileSubagent[];
+  repoint: Array<{ from: Subagent; to: FileSubagent & { versionId: number } }>;
+  after: FileSubagent[];
+}
+
+/**
+ * The file's sub-agents replace the version's, compared by child agent and version; an entry without
+ * a version keeps the linked one. `undefined` when nothing changes.
+ */
+export function subagentPlan(file: FileSubagent[] | undefined, currentTools: unknown): SubagentPlan | undefined {
+  if (file === undefined) return undefined;
+  const current = subagentsOf(currentTools);
+  const byAgent = new Map(current.map((s) => [s.agentId, s]));
+  const wanted = new Set(file.map((s) => s.agentId));
+  const detach = current.filter((s) => !wanted.has(s.agentId));
+  const attach: FileSubagent[] = [];
+  const repoint: SubagentPlan["repoint"] = [];
+  const after: FileSubagent[] = [];
+  for (const s of file) {
+    const now = byAgent.get(s.agentId);
+    if (!now) {
+      attach.push(s);
+      after.push(s);
+      continue;
+    }
+    if (s.versionId !== undefined && s.versionId !== now.versionId) repoint.push({ from: now, to: { ...s, versionId: s.versionId } });
+    after.push({ agentId: s.agentId, versionId: s.versionId ?? now.versionId, label: now.name });
+  }
+  if (detach.length === 0 && attach.length === 0 && repoint.length === 0) return undefined;
+  return { detach, attach, repoint, after };
+}
+
+const fileSubagentLabel = (s: FileSubagent) => `${s.label} (agent ${s.agentId}${s.versionId === undefined ? ", default version" : `, version ${s.versionId}`})`;
+
+/** "This update changes the sub-agents (<before> → <after>)". */
+export function subagentNote(plan: SubagentPlan, currentTools: unknown): string[] {
+  const before = subagentsOf(currentTools);
+  const list = (items: string[]) => (items.length ? items.join(", ") : "(none)");
+  return [`This update changes the sub-agents (${list(before.map(subagentLabel))} → ${list(plan.after.map(fileSubagentLabel))})`];
+}
+
+/** The sub-agents after the update, as the dry-run diff shows them. */
+export function plannedSubagentsView(plan: SubagentPlan): Doc[] {
+  return plan.after.map((s) => ({ subagent: fileSubagentLabel(s) }));
 }
 
 /** What a file's `tools` changes on the version: toolkits to detach, to attach, and whose tools to change. */
@@ -208,7 +297,8 @@ const sameNames = (a: string[], b: string[]) => stableJson([...a].sort()) === st
  */
 export function toolkitPlan(file: FileTool[] | undefined, currentTools: unknown): ToolkitPlan | undefined {
   if (file === undefined) return undefined;
-  const current = (Array.isArray(currentTools) ? currentTools : []).filter((t): t is Doc => isObject(t) && typeof t.id === "number");
+  // Sub-agents are planned apart (subagentPlan): never detached or attached as toolkits.
+  const current = (Array.isArray(currentTools) ? currentTools : []).filter((t): t is Doc => isObject(t) && typeof t.id === "number" && !isSubagentTool(t));
   const byId = new Map(current.map((t) => [t.id as number, t]));
   const wanted = new Set(file.map((t) => t.id));
   const detach = current.filter((t) => !wanted.has(t.id as number)).map((t) => ({ id: t.id as number, label: toolLabel(t) }));
@@ -236,8 +326,9 @@ const toolList = (names: string[]) => (names.length ? names.join(", ") : "all");
 /** AC-8b: "This update changes the attached toolkits (<before> → <after>)", then one line per changed selection. */
 export function toolkitNote(plan: ToolkitPlan, currentTools: unknown): string[] {
   const after = plan.after.length ? plan.after.map((t) => t.label).join(", ") : "(none)";
+  const toolkits = (Array.isArray(currentTools) ? currentTools : []).filter((t) => !isSubagentTool(t));
   return [
-    `This update changes the attached toolkits (${toolsSummary(currentTools)} → ${after})`,
+    `This update changes the attached toolkits (${toolsSummary(toolkits)} → ${after})`,
     ...plan.reselect.map((r) => `  tools of ${r.label}: ${toolList(r.from)} → ${toolList(r.selected)}`),
   ];
 }
@@ -246,7 +337,14 @@ const viewEntry = (id: unknown, label: string, selected: string[]): Doc => ({ id
 
 /** The version's toolkits as the dry-run diff shows them: id, name and the selected tools. */
 export function currentToolsView(tools: unknown): Doc[] {
-  return (Array.isArray(tools) ? tools : []).filter(isObject).map((t) => viewEntry(t.id, toolLabel(t), selectedNames(isObject(t.settings) ? t.settings : undefined)));
+  return (Array.isArray(tools) ? tools : [])
+    .filter((t): t is Doc => isObject(t) && !isSubagentTool(t))
+    .map((t) => viewEntry(t.id, toolLabel(t), selectedNames(isObject(t.settings) ? t.settings : undefined)));
+}
+
+/** The version's sub-agents as the dry-run diff shows them (same shape as `plannedSubagentsView`). */
+export function currentSubagentsView(tools: unknown): Doc[] {
+  return subagentsOf(tools).map((s) => ({ subagent: `${s.name} (agent ${s.agentId}${s.versionId === undefined ? ", default version" : `, version ${s.versionId}`})` }));
 }
 
 /** The toolkits after the update, in the same shape as `currentToolsView`. */

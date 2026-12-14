@@ -74,6 +74,7 @@ You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-c
 | `elitea-cli toolkits test <toolkit> <tool>` | Run one tool once and print its result |
 | `elitea-cli toolkits delete <toolkit>` | Delete a toolkit (agents that use it lose it) |
 | `elitea-cli agents toolkits add\|remove <agent> <toolkit>` | Attach a toolkit to an agent version, or detach it |
+| `elitea-cli agents subagents list\|add\|remove <agent> [<subagent>]` | An agent's sub-agents (agents or pipelines it calls as tools); add or remove one ([Sub-agents](#sub-agents)) |
 | `elitea-cli chats list` | Your chats in the project (the web UI's chat list), newest first |
 | `elitea-cli chats show <id>` | A chat's messages, oldest first, in full |
 | `elitea-cli chats send <id> [message]` | Send a message to an existing chat, as `agents run` does |
@@ -789,6 +790,42 @@ tools)`. Already attached → said, exit 0, nothing changed; to change the tools
 again. A tool the toolkit doesn't have → exit 6. `remove` of a toolkit that is not attached → exit 5.
 A published version cannot change (exit 6, create a version first); if someone attached or detached
 it in between → exit 6. Pipelines name their toolkits in the pipeline YAML (`pipelines update --yaml`).
+
+## Sub-agents
+
+An agent can call other agents and pipelines as tools: a multi-agent setup, as "Agents" in an
+agent's Tools in the EliteA UI.
+
+```sh
+elitea-cli agents subagents list "Release bot"                      # ID TYPE VERSION NAME
+elitea-cli agents subagents add "Release bot" "Changelog writer"    # its default version
+elitea-cli agents subagents add "Release bot" "Changelog writer" --subagent-version v2
+elitea-cli agents subagents add 42 "Docs pipeline" --agent-version v3
+elitea-cli agents subagents remove "Release bot" "Changelog writer"
+```
+
+| Command | What it does |
+|---|---|
+| `agents subagents list <agent> [--agent-version <v>]` | The agents and pipelines this version calls; `-o json` → `[{id, name, version_id, type}]` |
+| `agents subagents add <agent> <subagent> [--subagent-version <v>] [--agent-version <v>]` | Add an agent or pipeline (its default version unless `--subagent-version`) |
+| `agents subagents remove <agent> <subagent> [--agent-version <v>]` | Remove it |
+
+- `agents get` shows them under `Sub-agents:`, apart from the toolkits.
+- EliteA refuses, exit 6, with its own message: an agent as its own sub-agent; a sub-agent that
+  leads back to the agent (a cycle, also through other agents or pipelines); nesting deeper than 3
+  agent tiers (orchestrator → sub-orchestrator → leaf; pipelines don't count); a published version
+  (create a version first).
+- Already a sub-agent with that version → said, exit 0, nothing changed. With another version →
+  the link moves to the version given (`<agent>/<version> now uses <sub-agent> (<v>)`): an agent
+  version links each sub-agent once.
+- `remove` of one that is not a sub-agent → exit 5.
+- Only agents take sub-agents: a pipeline calls agents from its YAML nodes (`pipelines subagents` →
+  exit 2).
+- **In a version file**: a sub-agent is a `tools` entry with `type: application` and
+  `settings: {application_id, application_version_id}`, as `agents get -o json` prints it (its `id`
+  is a platform tool row, not the agent). `agents update -f` compares these by agent and version and
+  adds, moves or removes them through the same checks as `subagents add` (new links first, so a
+  refused one changes nothing); `application_version_id` left out = the agent's default version.
 
 ## Chats
 
