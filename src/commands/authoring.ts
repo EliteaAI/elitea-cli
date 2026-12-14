@@ -2,13 +2,16 @@ import { confirm } from "@inquirer/prompts";
 import { readFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import {
+  type FileSubagent,
   type FileTool,
   NotSentError,
   REPLACE_HINT,
+  type SubagentPlan,
   type ToolkitPlan,
   changedFields,
   checkPipelineYaml,
   createBody,
+  currentSubagentsView,
   currentToolsView,
   editableView,
   formatValidation,
@@ -16,7 +19,10 @@ import {
   newVersionBody,
   parseDocument,
   parseFileTools,
+  plannedSubagentsView,
   plannedToolsView,
+  subagentNote,
+  subagentPlan,
   toolkitNote,
   toolkitPlan,
   unifiedDiff,
@@ -34,6 +40,7 @@ import { type OutputFormat, parseFormat, printData, printQuiet } from "../output
 import { type ItemKind, isPipeline, resolveAgent, resolveVersion } from "../resolve.js";
 import { isInteractive } from "../session.js";
 import { projectSession } from "./common.js";
+import { subagentRefusal } from "./subagents.js";
 import { relationRefusal } from "./toolkits.js";
 
 type Doc = Record<string, unknown>;
@@ -225,16 +232,27 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
 
   let changes: Doc;
   let plan: ToolkitPlan | undefined;
+  let subPlan: SubagentPlan | undefined;
   if (doc) {
     if (typeof doc.name === "string" && doc.name !== current.name) {
       console.error(`The file names version "${doc.name}"; ${where(details, summary)} is updated and keeps its name`);
     }
     changes = changedFields(currentView, editableView(doc));
     // AC-8b: `tools` replaces the attached toolkits (the PUT ignores it: they have their own endpoint).
-    plan = toolkitPlan(fileTools, current.tools);
+    plan = toolkitPlan(fileTools?.toolkits, current.tools);
     if (plan) {
       for (const t of plan.attach) await existingToolkit(client, projectId, t);
       for (const line of toolkitNote(plan, current.tools)) console.error(line);
+    }
+    // Sub-agents in `tools` replace the version's, through the sub-agent endpoint (cycle/depth checks).
+    subPlan = subagentPlan(fileTools?.subagents, current.tools);
+    if (subPlan) {
+      if (kind === "pipeline" || current.agent_type === "pipeline") {
+        throw usageError(`${source}: a pipeline calls agents from its YAML nodes, not as sub-agents — remove the type application entries from tools`);
+      }
+      if (subPlan.attach.some((s) => s.agentId === details.id)) throw new CliError("An agent can't be its own sub-agent", EXIT.conflict);
+      subPlan = await withChildVersions(client, projectId, subPlan);
+      for (const line of subagentNote(subPlan, current.tools)) console.error(line);
     }
   } else {
     // AC-9: only the pipeline YAML of the version.
@@ -242,10 +260,14 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
   }
 
   if (opts.dryRun) {
-    const withTools = (view: Doc, tools: Doc[] | undefined) => (tools === undefined ? view : { ...view, tools });
+    const withTools = (view: Doc, tools: Doc[] | undefined, subs: Doc[] | undefined) => ({
+      ...view,
+      ...(tools === undefined ? {} : { tools }),
+      ...(subs === undefined ? {} : { subagents: subs }),
+    });
     const diff = unifiedDiff(
-      asYaml(withTools(currentView, plan && currentToolsView(current.tools))),
-      asYaml(withTools({ ...currentView, ...changes }, plan && plannedToolsView(plan))),
+      asYaml(withTools(currentView, plan && currentToolsView(current.tools), subPlan && currentSubagentsView(current.tools))),
+      asYaml(withTools({ ...currentView, ...changes }, plan && plannedToolsView(plan), subPlan && plannedSubagentsView(subPlan))),
       `${where(details, summary)} (EliteA)`,
       source,
     );
@@ -253,7 +275,7 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
     else console.error("No changes");
     return;
   }
-  if (Object.keys(changes).length === 0 && !plan) {
+  if (Object.keys(changes).length === 0 && !plan && !subPlan) {
     console.error("No changes");
     return;
   }
@@ -267,12 +289,76 @@ export async function updateCommand(kind: ItemKind, query: string, opts: Authori
   await ensureUnchanged(client, projectId, details, summary, current.instructions_sha256);
   let updated: AgentVersion = current;
   if (Object.keys(changes).length) updated = await sendUpdate(client, projectId, kind, details, summary, current, changes);
-  if (plan) {
-    await applyToolkitPlan(client, projectId, kind, details, summary, plan, Object.keys(changes).length > 0);
-    // The PUT's answer has the old toolkits: show the version as it is now.
-    updated = await client.getVersion(projectId, details.id, summary.id);
-  }
+  const done: string[] = Object.keys(changes).length > 0 ? ["the version's fields"] : [];
+  if (plan) await applyToolkitPlan(client, projectId, kind, details, summary, plan, done);
+  if (subPlan) await applySubagentPlan(client, projectId, kind, details, summary, subPlan, done);
+  // The PUT's answer has the old toolkits: show the version as it is now.
+  if (plan || subPlan) updated = await client.getVersion(projectId, details.id, summary.id);
   report(format, updated, updated.id ?? summary.id, `Updated ${where(details, summary)}`);
+}
+
+/**
+ * A sub-agent the file adds without a version gets the child's default version; an unknown child
+ * exits 5 before anything is sent.
+ */
+async function withChildVersions(client: EliteaClient, projectId: number, plan: SubagentPlan): Promise<SubagentPlan> {
+  const attach: FileSubagent[] = [];
+  for (const s of plan.attach) {
+    let child: EliteaAgentDetails;
+    try {
+      child = await client.getAgent(projectId, s.agentId);
+    } catch (err) {
+      if (err instanceof EliteaError && [400, 404].includes(err.status)) {
+        throw notFoundError(`Agent ${s.agentId} (sub-agent ${s.label}) not found in project ${projectId} — run \`elitea-cli agents\``);
+      }
+      throw err;
+    }
+    const versionId = s.versionId ?? child.version_details?.id ?? child.versions[0]?.id;
+    if (versionId === undefined) throw notFoundError(`Agent "${child.name}" has no versions`);
+    if (!child.versions.some((v) => v.id === versionId)) {
+      throw notFoundError(`${child.name} has no version ${versionId}. Versions: ${child.versions.map((v) => `${v.name} (${v.id})`).join(", ")}`);
+    }
+    attach.push({ agentId: s.agentId, versionId, label: child.name });
+  }
+  const after = plan.after.map((s) => attach.find((a) => a.agentId === s.agentId) ?? s);
+  return { ...plan, attach, after };
+}
+
+/**
+ * Sub-agents from the file: add, move to another version, then remove — one `application_relation`
+ * call each, so the platform checks every new link for cycles and depth. New links go first: they
+ * are the ones the platform refuses, and a refused first link leaves the version as it was. A refusal
+ * part-way says what was already applied (exit 6), as for toolkits.
+ */
+async function applySubagentPlan(
+  client: EliteaClient,
+  projectId: number,
+  kind: ItemKind,
+  details: EliteaAgentDetails,
+  version: AgentVersionSummary,
+  plan: SubagentPlan,
+  done: string[],
+): Promise<void> {
+  const at = where(details, version);
+  const parent = { agentId: details.id, versionId: version.id };
+  const steps = [
+    ...plan.attach.map((s) => ({ child: { agentId: s.agentId, versionId: s.versionId }, attach: true, what: `added sub-agent ${s.label}` })),
+    // has_relation with another version of a linked child moves the link to that version.
+    ...plan.repoint.map((r) => ({ child: { agentId: r.to.agentId, versionId: r.to.versionId }, attach: true, what: `moved sub-agent ${r.from.name} to version ${r.to.versionId}` })),
+    ...plan.detach.map((s) => ({ child: { agentId: s.agentId, versionId: s.versionId }, attach: false, what: `removed sub-agent ${s.name}` })),
+  ];
+  for (const step of steps) {
+    try {
+      if (step.child.versionId === undefined) throw new CliError(`The link to agent ${step.child.agentId} names no version; remove it in the EliteA UI`, EXIT.conflict);
+      await client.setSubagentRelation(projectId, { agentId: step.child.agentId, versionId: step.child.versionId }, parent, step.attach);
+    } catch (err) {
+      const refused = err instanceof CliError ? err : subagentRefusal(err, at);
+      if (done.length === 0) throw refused;
+      const reason = refused instanceof Error ? refused.message : String(refused);
+      throw new CliError(`${reason}\n${at} is updated only in part: ${done.join(", ")}; run \`elitea-cli ${kind}s get ${details.id}\` to see it`, EXIT.conflict);
+    }
+    done.push(step.what);
+  }
 }
 
 /** A toolkit the file attaches must exist in the project; else exit 5 before anything is sent. */
@@ -299,10 +385,9 @@ async function applyToolkitPlan(
   details: EliteaAgentDetails,
   version: AgentVersionSummary,
   plan: ToolkitPlan,
-  fieldsSaved: boolean,
+  done: string[],
 ): Promise<void> {
   const at = where(details, version);
-  const done: string[] = fieldsSaved ? ["the version's fields"] : [];
   const steps = [
     ...plan.detach.map((t) => ({ id: t.id, attach: false, selected: undefined as string[] | undefined, what: `detached ${t.label}` })),
     // has_relation on an attached toolkit with selected_tools changes only its selection.

@@ -84,6 +84,7 @@ import {
   skillFilesCommand,
 } from "./commands/skillFolders.js";
 import { runCommand } from "./commands/run.js";
+import { subagentAddCommand, subagentListCommand, subagentRemoveCommand } from "./commands/subagents.js";
 import { envAddCommand, envListCommand, envRemoveCommand, envUseCommand } from "./commands/env.js";
 import { launchCommand } from "./commands/launch.js";
 import { loginCommand, logoutCommand } from "./commands/login.js";
@@ -770,6 +771,61 @@ toolkitTarget(
 )
   .addHelpText("after", '\nExample:\n  elitea-cli agents skills remove "Release bot" release-notes')
   .action(agentSkillRemoveCommand);
+
+const agentSubagents = agents
+  .command("subagents")
+  .description("Link agents or pipelines as sub-agents of an agent version, or unlink them")
+  .enablePositionalOptions();
+
+toolkitTarget(
+  agentSubagents
+    .command("list")
+    .argument("<agent>", "agent id or name")
+    .description("List the sub-agents of an agent version"),
+)
+  .option("--json", "same as -o json")
+  .addHelpText("after", '\nExample:\n  elitea-cli agents subagents list "Release bot" --json')
+  .action(subagentListCommand);
+
+toolkitTarget(
+  agentSubagents
+    .command("add")
+    .argument("<agent>", "agent id or name (the parent)")
+    .argument("<subagent>", "agent or pipeline id or name to add")
+    .description("Add an agent or pipeline as a sub-agent of an agent version"),
+)
+  .option("--subagent-version <name|id>", "version of the sub-agent to use (default: its default version)")
+  .addHelpText(
+    "after",
+    `
+EliteA refuses an agent as its own sub-agent, a sub-agent that leads back to the agent (a cycle)
+and nesting deeper than it allows (exit 6). Already a sub-agent with that version → nothing
+changes; with another version → the link moves to the version given.
+
+Examples:
+  elitea-cli agents subagents add "Release bot" "Changelog writer"
+  elitea-cli agents subagents add 42 57 --subagent-version v2 --agent-version v3`,
+  )
+  .action(subagentAddCommand);
+
+toolkitTarget(
+  agentSubagents
+    .command("remove")
+    .argument("<agent>", "agent id or name (the parent)")
+    .argument("<subagent>", "sub-agent id or name")
+    .description("Remove a sub-agent from an agent version"),
+)
+  .addHelpText("after", '\nExample:\n  elitea-cli agents subagents remove "Release bot" "Changelog writer"')
+  .action(subagentRemoveCommand);
+
+pipelines
+  .command("subagents")
+  .description("Pipelines call agents from their YAML nodes, not as sub-agents")
+  .argument("[args...]")
+  .allowUnknownOption()
+  .action(() => {
+    throw usageError("Sub-agents link to agents only: a pipeline calls agents from its YAML nodes (`pipelines update --yaml`)");
+  });
 
 pipelines
   .command("skills")

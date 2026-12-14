@@ -17,12 +17,17 @@ vi.mock("@inquirer/prompts", async (orig) => ({
 import {
   changedFields,
   createBody,
+  currentSubagentsView,
+  currentToolsView,
   diffLines,
   editableView,
   formatValidation,
   newVersionBody,
   parseDocument,
   parseFileTools,
+  plannedSubagentsView,
+  subagentNote,
+  subagentPlan,
   toolkitNote,
   toolkitPlan,
   unifiedDiff,
@@ -840,13 +845,76 @@ describe("helpers", () => {
 
   it("toolkitPlan compares by id and selected tools only", () => {
     const current = [{ id: 1, name: "x", settings: { a: 1, selected_tools: ["t1"] }, author_id: 7 }];
-    const plan = (tools: unknown) => toolkitPlan(parseFileTools(tools, "f"), current);
+    const plan = (tools: unknown) => toolkitPlan(parseFileTools(tools, "f")?.toolkits, current);
     expect(plan(undefined)).toBeUndefined();
     expect(plan([{ id: 1, settings: { a: 2 } }])).toBeUndefined();
     expect(plan([{ id: 1, settings: { selected_tools: ["t1"] } }])).toBeUndefined();
     expect(plan([])).toMatchObject({ detach: [{ id: 1 }], attach: [], reselect: [] });
     expect(plan([{ id: 1, settings: { selected_tools: ["t2"] } }])).toMatchObject({ detach: [], attach: [], reselect: [{ id: 1, from: ["t1"], selected: ["t2"] }] });
     expect(toolkitNote(plan([{ id: 2, name: "y" }])!, current)).toEqual(["This update changes the attached toolkits (x (1) → y (2))"]);
+  });
+
+  describe("sub-agents in a version file's tools", () => {
+    // As `agents get -o json` prints them on dev.elitea.ai: the entry's id (246) is a platform tool
+    // row; the child agent is settings.application_id (260).
+    const sub = { id: 246, type: "application", name: "Agent2", agent_type: "openai", settings: { application_id: 260, application_version_id: 364 } };
+    const current = [{ id: 1, name: "x", type: "github", settings: { selected_tools: ["t1"] } }, sub];
+
+    it("an application entry is a sub-agent, never a toolkit (the toolkit endpoint would skip the cycle check)", () => {
+      const parsed = parseFileTools([{ id: 1 }, sub], "f")!;
+      expect(parsed.toolkits.map((t) => t.id)).toEqual([1]);
+      expect(parsed.subagents).toEqual([{ agentId: 260, versionId: 364, label: "Agent2" }]);
+      // A new application entry copied from another agent: no toolkit attach for it.
+      const copied = { id: 999, type: "application", name: "Other", settings: { application_id: 5, application_version_id: 6 } };
+      expect(toolkitPlan(parseFileTools([{ id: 1 }, sub, copied], "f")!.toolkits, current)).toBeUndefined();
+      expect(subagentPlan(parseFileTools([{ id: 1 }, sub, copied], "f")!.subagents, current)).toMatchObject({ detach: [], repoint: [], attach: [{ agentId: 5, versionId: 6 }] });
+    });
+
+    it("the version's sub-agents are not detached as toolkits when a file lists only toolkits", () => {
+      expect(toolkitPlan(parseFileTools([{ id: 1 }], "f")!.toolkits, current)).toBeUndefined();
+      // …but the file's tools replace the sub-agents too: leaving one out removes it.
+      expect(subagentPlan(parseFileTools([{ id: 1 }], "f")!.subagents, current)).toMatchObject({ detach: [{ agentId: 260, versionId: 364 }], attach: [], repoint: [] });
+    });
+
+    it("compares by child agent and version: same → no change; another version → repoint; no version → keep", () => {
+      const plan = (tools: unknown) => subagentPlan(parseFileTools(tools, "f")!.subagents, current);
+      expect(plan([{ id: 1 }, sub])).toBeUndefined();
+      // The tool row id is not what matters: the same child under another row id is the same link.
+      expect(plan([{ id: 1 }, { ...sub, id: 7 }])).toBeUndefined();
+      expect(plan([{ id: 1 }, { type: "application", settings: { application_id: 260 } }])).toBeUndefined();
+      expect(plan([{ id: 1 }, { ...sub, settings: { application_id: 260, application_version_id: 365 } }])).toMatchObject({
+        detach: [],
+        attach: [],
+        repoint: [{ from: { agentId: 260, versionId: 364 }, to: { agentId: 260, versionId: 365 } }],
+      });
+    });
+
+    it("bad sub-agent entries exit 2 before anything is sent", () => {
+      for (const [tools, text] of [
+        [[{ type: "application", settings: {} }], /without settings.application_id/],
+        [[{ type: "application", settings: { application_id: "x" } }], /without settings.application_id/],
+        [[{ type: "application", settings: { application_id: 3, application_version_id: "v1" } }], /must be a version id/],
+        [[sub, { ...sub, id: 8 }], /sub-agent 260 is listed twice/],
+      ] as const) {
+        const err = (() => {
+          try {
+            parseFileTools(tools, "f");
+          } catch (e) {
+            return e as Error;
+          }
+        })();
+        expect(err?.message, JSON.stringify(tools)).toMatch(text);
+        expect(exitCodeOf(err)).toBe(EXIT.usage);
+      }
+    });
+
+    it("the dry-run views and the note show sub-agents apart from toolkits", () => {
+      expect(currentToolsView(current)).toEqual([{ id: 1, name: "x (1)", selected_tools: ["t1"] }]);
+      expect(currentSubagentsView(current)).toEqual([{ subagent: "Agent2 (agent 260, version 364)" }]);
+      const p = subagentPlan(parseFileTools([], "f")!.subagents, current)!;
+      expect(subagentNote(p, current)).toEqual(["This update changes the sub-agents (Agent2 (agent 260, version 364) → (none))"]);
+      expect(plannedSubagentsView(p)).toEqual([]);
+    });
   });
 
   it("newVersionBody keeps toolkits by id without their author", () => {

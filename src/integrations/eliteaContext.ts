@@ -286,6 +286,24 @@ detaches it. Already attached → nothing changes; to change its tools, remove a
 \`--tools\`. A published version cannot change: create a version (\`agents version create\`) and
 attach there. \`agents get <agent>\` shows the attached toolkits.
 
+## Sub-agents
+
+An agent can call other agents or pipelines as tools (a multi-agent setup). Only agents take
+sub-agents; a pipeline calls agents from its YAML nodes.
+- \`elitea-cli agents subagents list <agent> --json [--agent-version <v>]\` → \`[{id, name, version_id,
+  type}]\` (no permission prompt); \`agents get <agent>\` shows them under Sub-agents.
+- **Add** (only when the user asks): \`elitea-cli agents subagents add <agent> <subagent>
+  [--subagent-version <v>] [--agent-version <v>]\`; the sub-agent may be an agent or a pipeline and
+  uses its default version unless \`--subagent-version\` names one. Already a sub-agent with another
+  version → the link moves to the version given.
+- **Remove**: \`elitea-cli agents subagents remove <agent> <subagent>\`.
+- Exit 6 = EliteA refused: an agent as its own sub-agent, a sub-agent that leads back to the agent
+  (a cycle), nesting deeper than allowed, or a published version (create a version and add it
+  there). Show its message; never work around it.
+- In a version file, a sub-agent is a \`tools\` entry with \`type: application\` and
+  \`settings.application_id\` / \`application_version_id\` (as \`get -o json\` prints it); \`update -f\`
+  adds, moves and removes those the same way. Prefer \`agents subagents add|remove\` for one change.
+
 ## Chats
 
 Every run creates a chat; chats take the **numeric** id (\`conversation_id\` of a run).
@@ -375,6 +393,7 @@ export const READ_COMMANDS = [
   "agents list",
   "agents get",
   "agents versions",
+  "agents subagents list",
   "pipelines list",
   "pipelines get",
   "pipelines versions",
@@ -421,6 +440,9 @@ export const ASK_COMMANDS = [
   "agents chat",
   "agents toolkits",
   "agents skills",
+  // list is a read command; the prefixes must not overlap it.
+  "agents subagents add",
+  "agents subagents remove",
   // #7930 AC-24a: pull and export write local files, so they ask too.
   ...["pull", "push", "import", "export"].map((v) => `skills ${v}`),
   "pipelines skills",

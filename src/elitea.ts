@@ -786,6 +786,24 @@ export class EliteaClient {
   }
 
   /**
+   * Link an agent or pipeline version (the child) as a sub-agent of an agent version (the parent),
+   * or unlink it. Not `setToolkitRelation`: only this endpoint refuses a cycle, a self-link and
+   * nesting deeper than the platform allows (application_tools.application_toolkit_change_relation).
+   * Linking another version of a child already linked repoints that link (`updated_version`).
+   * 400 `{error}` for a published/embedded parent, "Already exists relation…", a cycle, the depth.
+   */
+  setSubagentRelation(
+    projectId: number,
+    child: { agentId: number; versionId: number },
+    parent: { agentId: number; versionId: number },
+    attach: boolean,
+  ): Promise<{ has_relation?: boolean; tool_id?: number; updated_version?: boolean; already_removed?: boolean }> {
+    return this.request("PATCH", `/api/v2/elitea_core/application_relation/prompt_lib/${projectId}/${child.agentId}/${child.versionId}`, {
+      body: { entity_id: parent.agentId, entity_version_id: parent.versionId, has_relation: attach },
+    });
+  }
+
+  /**
    * Run one tool of a saved toolkit and wait for its answer (the platform's REST twin of the
    * `test_toolkit_tool` socket event). `{result}` when it finished; a timeout is a 400 "Timeout".
    */
