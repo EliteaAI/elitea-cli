@@ -947,6 +947,86 @@ elitea-cli artifacts rm test-data old.json --yes
 - File names with `%` are sent as typed (EliteA decodes the names in its query parameters twice;
   the CLI encodes them twice).
 
+## Schedules and webhooks
+
+A **schedule** runs an agent or pipeline version, or re-indexes a toolkit index, on a cron. A
+**webhook** runs an agent or pipeline when GitHub, GitLab or another sender posts to its URL. Both
+are kept as files next to your agents and changed the same way as agents: `get -o yaml` → edit →
+`update -f`. You see your own schedules and webhooks; a project admin sees everyone's (with an
+`OWNER` column). Viewers have no access (exit 4).
+
+```sh
+elitea-cli schedules create -f examples/schedule.yaml
+# Created schedule 'nightly-report' (42), next run 2026-12-12 02:00 Europe/Berlin
+elitea-cli schedules run nightly-report --wait
+# Started run 913 of nightly-report
+# Run 913: waiting_for_approval
+elitea-cli schedules decide nightly-report 913 approve --yes
+elitea-cli webhooks create -f examples/webhook.yaml --secret-file ~/.pr-review.secret
+elitea-cli webhooks rotate-secret pr-review --secret-file ~/.pr-review.secret.new
+```
+
+| Command | What it does |
+|---|---|
+| `schedules` / `schedules list` | `ID NAME TARGET CRON TIMEZONE NEXT RUN LAST RUN STATE`; `--agent`, `--pipeline`, `-s`, `--paused`, `--on`, `--last-status`, `--limit` |
+| `webhooks` / `webhooks list` | `ID NAME TARGET TYPE LAST DELIVERY RUNNING STATE URL`; `--type github\|gitlab\|custom` and the same filters |
+| `get <name>` | The row; `-o yaml` is the file `update -f` takes. No secret is ever shown |
+| `create -f <file\|->` | Create from the platform's create body (JSON or YAML) |
+| `update <name> -f <file\|->` | Send only the changed fields; `--dry-run` prints a diff |
+| `edit <name>` | The row as YAML in `$VISUAL`/`$EDITOR` (0600 temp file) |
+| `pause <name>` / `resume <name>` | Switch it off or on |
+| `delete <name>` | Asks first; `--yes` skips. A schedule's run chats stay |
+| `history <name> [run]` | Runs newest first (`RUN STATUS TRIGGER VERSION STARTED DURATION TOKENS COST REQUESTED BY`), or one run with its events |
+| `decide <name> <run> approve\|reject` | Answer a run that waits for approval (only the owner decides) |
+| `schedules run <name> [--wait]` | Start a run now |
+| `schedules test-run -f <file> [--wait]` | Run a schedule file once without saving it; `--list`, `--show <run>`, `--decide <run> approve\|reject` |
+| `webhooks test <name> -f <body> [--wait]` | Try a webhook with a sample body (at most 512 KB, not stored on EliteA) |
+| `webhooks rotate-secret <name> [--now]` | A new secret; the old one keeps working for 24 hours (`--now`: at once) |
+
+- **Names** follow the agent rules (id, exact name, any case, or a unique part; a picker in a
+  terminal). `schedules …` finds only schedules and `webhooks …` only webhooks:
+  `'pr-review' is a webhook; use elitea-cli webhooks …`, exit 5.
+- **The file** is the platform's create body ([examples/schedule.yaml](examples/schedule.yaml),
+  [examples/webhook.yaml](examples/webhook.yaml)), with `agent: <name>`, `pipeline: <name>`,
+  `version: <name>` (default: the default version) and `toolkit: <name>` accepted in place of the
+  ids, and `type:` for `webhook_type`. `expires_at: YYYY-MM-DD` is an optional stop date. A cron
+  needs 5 parts and at least 5 minutes between runs (a toolkit index: a day); a project has at most
+  50 switched-on schedules (webhooks are not counted). EliteA's refusals are printed as
+  `<field>: <message>`, exit 6.
+- **Updating**: `get -o yaml` → `update -f` with no edits → `No changes`. Server fields (`id`,
+  `owner`, `next_run`, `last_run…`, `webhook_url`, `cli`…) are ignored, variables compare by name,
+  fields left out keep their value. `enabled` in the file → use `pause`/`resume` (exit 2); the
+  target, the trigger, the webhook type and the owner can't change (create a new one, exit 2).
+  Changed on EliteA since the file was read → `… was changed on the server since you opened it.
+  Overwrite?`; no or no terminal → exit 6, `--yes` overwrites. Only the owner edits a webhook.
+- **Sensitive tools**: when a save could use sensitive tools without you watching, EliteA lists
+  them and the CLI asks `This schedule can use sensitive tools without you watching. Save it?`;
+  `--yes` consents (the tools are still listed on stderr); without a terminal and without `--yes`
+  → exit 2, nothing saved. `approval_rule: run_without_asking` also needs the schedule name: typed
+  in a terminal, or `--confirm-name <name>` in a script (missing → exit 2). A project can forbid
+  "Run without asking" (exit 6).
+- **Connections**: every toolkit of a webhook must run without a person signed in. Otherwise the
+  save (or `resume`) fails with one `<toolkit>: <status>` line each and `Sign in on these toolkits
+  in EliteA, then run the command again`, exit 6.
+- **Secrets**: a webhook's secret is shown **once**: `create` and `rotate-secret` print it on its
+  own line and `Save this secret now; EliteA does not show it again` on stderr. `--secret-file
+  <path>` writes it to a new file (mode 0600) instead; the file must not exist and its folder must
+  be writable, checked before anything is sent. If the write still fails after the change, the
+  secret is printed and the command exits 1. `-o json` includes `secret`. A GitLab signing token is
+  yours: no secret is printed, and `rotate-secret` needs `--signing-secret <whsec_…>` or
+  `--signing-secret-file <path>`. A second rotate within 24 hours → `Use --now to replace it now`,
+  exit 6. The secret never reaches `--debug`.
+- **Runs**: a run now acts as you and pauses before sensitive actions; the schedule's owner approves
+  them (an admin running someone else's schedule sees `Runs as you; <owner> approves its pauses`).
+  `--wait` ends with exit 0 (success), 1 (failed, blocked, skipped), or 8 (waiting for approval, or
+  `--timeout` passed; the run goes on). A run already active → `Active run: <id>`, exit 6.
+  `history --limit` is at most 1000; `Showing n of N runs` when there are more. A waiting run that
+  has a chat is decided in the chat (`Chat: <url>`). Webhook deliveries show in
+  `webhooks history` with trigger `webhook`; there is no list of refused deliveries.
+- **Scoped tokens**: `schedules run` and `webhooks test` need the `run` operation; every other
+  change (test runs and decisions too) needs `build`.
+- An EliteA server without the Schedules API → `This EliteA server has no Schedules API`, exit 5.
+
 ## Running agents and pipelines from scripts
 
 ```sh
@@ -1258,7 +1338,8 @@ What `launch` adds to the `claude` command line (nothing is written into `~/.cla
 - `--plugin-dir ~/.elitea-cli/claude-plugin`: the `elitea` skill and the slash commands;
 - `--settings` permissions: only read commands run without a prompt (`status`, `projects`,
   `models`, `agents` / `agents list|get|versions`, `pipelines list|get|versions|validate`,
-  `toolkits list|get|types|tools`, `credentials list|get|types`, `chats list|show`, `env list`).
+  `toolkits list|get|types|tools`, `credentials list|get|types`, `chats list|show`,
+  `schedules` / `webhooks` `list|get|history`, `env list`).
   Every other `elitea-cli` command asks: running or chatting with an agent (budget, write tools),
   creating, changing or deleting anything, `api`, `login`, `env`/`config` changes. There is no
   `agents:*`-style prefix, so a new verb such as `agents delete` can never run unasked;

@@ -130,7 +130,7 @@ export async function writeClaudeTools(
  * Anything not allowed prompts in Claude Code's default mode; ASK_COMMANDS prompt in every mode.
  */
 /** Groups that list when run alone: allowed only exactly, since a prefix would reach their write subcommands. */
-const BARE_ONLY = new Set<string>(["agents", "skills", "artifacts buckets"]);
+const BARE_ONLY = new Set<string>(["agents", "skills", "artifacts buckets", "schedules", "webhooks"]);
 
 export const ELITEA_PERMISSIONS = {
   allow: READ_COMMANDS.flatMap((c) => (BARE_ONLY.has(c) ? [`Bash(elitea-cli ${c})`] : [`Bash(elitea-cli ${c})`, `Bash(elitea-cli ${c}:*)`])),

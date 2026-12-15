@@ -23,7 +23,7 @@ export const COPILOT_CONTEXT_ENV = "ELITEA_CLI_COPILOT_CONTEXT";
 export type GateDecision = "allow" | "ask" | "none";
 
 /** Groups that list when run alone: allowed only with nothing but flags after them. */
-const BARE_ONLY = new Set<string>(["agents", "skills", "artifacts buckets"]);
+const BARE_ONLY = new Set<string>(["agents", "skills", "artifacts buckets", "schedules", "webhooks"]);
 const READS = [...READ_COMMANDS].map((c) => c.split(" ")).sort((a, b) => b.length - a.length);
 
 /**
@@ -84,7 +84,7 @@ export function shellWords(command: string): string[] | null {
 }
 
 /** Options of the bare list groups that take a value (`--project Team` is not a subcommand). */
-const VALUE_FLAGS = new Set(["-p", "--project", "--env", "-o", "--output", "-s", "--search", "--tag", "--status", "--limit", "--type"]);
+const VALUE_FLAGS = new Set(["-p", "--project", "--env", "-o", "--output", "-s", "--search", "--tag", "--status", "--limit", "--type", "--agent", "--pipeline", "--last-status", "--trigger"]);
 
 function onlyFlags(rest: string[]): boolean {
   for (let i = 0; i < rest.length; i++) {
