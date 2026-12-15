@@ -908,6 +908,127 @@ export class EliteaClient {
     return this.request("POST", `/api/v2/elitea_core/skill_import/prompt_lib/${projectId}`, { form, dispatcher: longWaitDispatcher() });
   }
 
+  // -------------------------------------------------------------------------------------------
+  // Export, import and fork (#7980)
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * Agents and pipelines as EliteA exports them (`export_import`): JSON (the bundle), or with
+   * `format: "md"` an `.md` (one entity, no dependencies) or a ZIP; `filename` from Content-Disposition.
+   */
+  async exportApplications(
+    projectId: number,
+    ids: number[],
+    opts: { format?: "json" | "md"; versionIds?: number[]; fork?: boolean; asFile?: boolean } = {},
+  ): Promise<{ data: Buffer; filename?: string; contentType?: string }> {
+    const url = `/api/v2/elitea_core/export_import/prompt_lib/${projectId}/${ids.join(",")}`;
+    const query = {
+      format: opts.format === "md" ? "md" : undefined,
+      // The file the UI downloads: the same JSON, indented.
+      as_file: opts.asFile ? "true" : undefined,
+      follow_version_ids: opts.versionIds?.length ? opts.versionIds.join(",") : undefined,
+      // The route checks the key only (`'fork' in request.args`), as the UI sends it.
+      fork: opts.fork ? "true" : undefined,
+    };
+    const res = await this.send("GET", url, { binary: true, query, dispatcher: longWaitDispatcher() });
+    if (!res.ok) return this.fail("GET", url, res);
+    return {
+      data: Buffer.from(await res.arrayBuffer()),
+      filename: res.headers.get("content-disposition") ?? undefined,
+      contentType: res.headers.get("content-type") ?? undefined,
+    };
+  }
+
+  /** Toolkits as EliteA exports them (`export_toolkit`): `{toolkits, _metadata}`; the bytes as sent. */
+  async exportToolkits(projectId: number, ids: number[], opts: { fork?: boolean; asFile?: boolean } = {}): Promise<{ data: Buffer; filename?: string }> {
+    const url = `/api/v2/elitea_core/export_toolkit/prompt_lib/${projectId}/${ids.join(",")}`;
+    const query = { fork: opts.fork ? "true" : undefined, as_file: opts.asFile ? "true" : undefined };
+    const res = await this.send("GET", url, { binary: true, query });
+    if (!res.ok) return this.fail("GET", url, res);
+    return { data: Buffer.from(await res.arrayBuffer()), filename: res.headers.get("content-disposition") ?? undefined };
+  }
+
+  /** One skill version as the fork payload (`skill_export_fork`): `{skills: [payload]}`. */
+  skillExportFork(projectId: number, skillId: number, versionId?: number): Promise<{ skills: Array<Record<string, unknown>> }> {
+    return this.request("GET", `/api/v2/elitea_core/skill_export_fork/prompt_lib/${projectId}/${skillId}${versionId === undefined ? "" : `/${versionId}`}`);
+  }
+
+  /**
+   * A write that answers `{result, errors}` with 201 (all), 207 (some), 200 or 400 (none): the
+   * answer and its status. A 400 without that body (and every other status) is the usual error.
+   */
+  private async importLike(method: HttpMethod, path: string, body: unknown): Promise<{ status: number; answer: ImportAnswerBody }> {
+    const res = await this.send(method, path, { body, dispatcher: longWaitDispatcher() });
+    if (res.ok || res.status === 400) {
+      const text = await res.text();
+      let answer: unknown;
+      try {
+        answer = text ? JSON.parse(text) : undefined;
+      } catch {
+        answer = undefined;
+      }
+      const shaped = Boolean(answer) && typeof answer === "object" && ("result" in (answer as object) || "errors" in (answer as object));
+      if (res.ok || shaped) return { status: res.status, answer: (shaped ? answer : {}) as ImportAnswerBody };
+      return this.fail(method, path, new Response(text, { status: res.status, headers: res.headers }));
+    }
+    return this.fail(method, path, res);
+  }
+
+  /** `import_wizard`: the flat list of items (each with `entity`), created in the project. */
+  importWizard(projectId: number, items: unknown[]): Promise<{ status: number; answer: ImportAnswerBody }> {
+    return this.importLike("POST", `/api/v2/elitea_core/import_wizard/prompt_lib/${projectId}`, items);
+  }
+
+  /** `fork`: `{main_entity, applications, skills?}` made with `fork=true`, into `projectId`. */
+  fork(projectId: number, body: Record<string, unknown>): Promise<{ status: number; answer: ImportAnswerBody }> {
+    return this.importLike("POST", `/api/v2/elitea_core/fork/prompt_lib/${projectId}`, body);
+  }
+
+  /** `fork_toolkit`: `{toolkits}` into `projectId`; answers `already_exists` too. */
+  forkToolkits(projectId: number, toolkits: unknown[]): Promise<{ status: number; answer: ImportAnswerBody }> {
+    return this.importLike("POST", `/api/v2/elitea_core/fork_toolkit/prompt_lib/${projectId}`, { toolkits });
+  }
+
+  /** `conversation_export?summary=true`: counts and size, no file. */
+  conversationExportSummary(projectId: number, conversationId: number): Promise<ChatExportSummary> {
+    return this.request("GET", `/api/v2/elitea_core/conversation_export/prompt_lib/${projectId}/${conversationId}`, { query: { summary: "true" } });
+  }
+
+  /** `conversation_export`: the file as a response to stream (the caller reads the body). */
+  async exportConversation(projectId: number, conversationId: number, opts: { attachments: boolean; signal?: AbortSignal }): Promise<Response> {
+    const url = `/api/v2/elitea_core/conversation_export/prompt_lib/${projectId}/${conversationId}`;
+    const res = await this.send("GET", url, {
+      binary: true,
+      query: { include_attachments: opts.attachments ? "true" : "false" },
+      signal: opts.signal,
+      dispatcher: longWaitDispatcher(),
+    });
+    if (!res.ok) return this.fail("GET", url, res);
+    return res;
+  }
+
+  /** One part of a chat upload: 202 `{status: "chunk_received"}`, and the last one 200 → the preview. */
+  uploadConversationPart(projectId: number, form: FormData, signal?: AbortSignal): Promise<ChatImportPreview | { status: "chunk_received" }> {
+    return this.request("POST", `/api/v2/elitea_core/conversation_import/prompt_lib/${projectId}`, { form, signal, dispatcher: longWaitDispatcher() });
+  }
+
+  /** Create the chat from the upload. The server discards the upload either way. */
+  commitConversationImport(
+    projectId: number,
+    importId: string,
+    body: { selected_attachments: string[]; skip_participants: number[] },
+  ): Promise<{ conversation: { id: number; name: string; [key: string]: unknown }; failed_attachments?: string[] }> {
+    return this.request("PUT", `/api/v2/elitea_core/conversation_import/prompt_lib/${projectId}/${encodeURIComponent(importId)}`, {
+      body,
+      dispatcher: longWaitDispatcher(),
+    });
+  }
+
+  /** Drop an upload that was not imported (204, also for one already gone). */
+  async discardConversationImport(projectId: number, importId: string): Promise<void> {
+    await this.request("DELETE", `/api/v2/elitea_core/conversation_import/prompt_lib/${projectId}/${encodeURIComponent(importId)}`);
+  }
+
   /**
    * The project's skills, newest first, all pages. `query` searches name and description on the
    * server; tags (ids) must all match; statuses and the author match any version.
@@ -1168,6 +1289,34 @@ export class EliteaClient {
 }
 
 /** `expiration_measure` + `expiration_value` of the buckets API. */
+/** `{result, errors[, already_exists]}` of import_wizard, fork and fork_toolkit; entries carry `index`. */
+export interface ImportAnswerBody {
+  result?: Record<string, unknown>;
+  errors?: Record<string, unknown>;
+  already_exists?: Record<string, unknown>;
+}
+
+/** `conversation_export?summary=true`; the storage counts are null when storage could not be checked. */
+export interface ChatExportSummary {
+  messages_count: number;
+  attachments_count: number;
+  available_count: number | null;
+  missing_count: number | null;
+  total_size: number | null;
+}
+
+/** The preview a chat upload answers with. */
+export interface ChatImportPreview {
+  import_id: string;
+  name: string;
+  messages_count: number;
+  exported_at?: string | null;
+  include_attachments?: boolean;
+  attachments_referenced?: number;
+  attachments?: Array<{ export_path: string; name: string; size?: number; kind?: string; available?: boolean; too_large?: boolean; max_size_mb?: number }>;
+  participants?: Array<{ id: number; entity_name?: string; name: string; status: "same" | "name_only" | "not_found"; target_name?: string | null; same_as?: number | null }>;
+}
+
 export interface Retention {
   expiration_measure: "days" | "weeks" | "months" | "years";
   expiration_value: number;

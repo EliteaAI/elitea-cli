@@ -68,6 +68,9 @@ const BUILD_COMMANDS = [
   ...["schedules", "webhooks"].flatMap((r) => ["create", "update", "edit", "delete", "pause", "resume", "decide"].map((v) => `${r} ${v}`)),
   "schedules test-run",
   "webhooks rotate-secret",
+  // #7980: import and fork create items in the project; exports only read.
+  ...["agents", "pipelines", "toolkits"].flatMap((r) => ["import", "fork"].map((v) => `${r} ${v}`)),
+  "skills fork",
 ];
 
 /** The scoped-token operation for a command path like "agents run" (AC-9 table). */
