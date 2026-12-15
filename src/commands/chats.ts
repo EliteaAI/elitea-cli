@@ -109,7 +109,7 @@ async function chatRunning(client: EliteaClient, projectId: number, chatId: numb
 }
 
 /** The chat, or "Chat not found" (exit 5): EliteA answers 400 for an unknown, foreign or hidden id. */
-async function findChat(client: EliteaClient, projectId: number, chatId: number): Promise<AgentConversation> {
+export async function findChat(client: EliteaClient, projectId: number, chatId: number): Promise<AgentConversation> {
   try {
     return await client.getConversation(projectId, chatId);
   } catch (err) {
