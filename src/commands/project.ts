@@ -24,9 +24,10 @@ export function sortProjects(projects: EliteaProject[], user: EliteaUser): Elite
 export async function chooseProject(
   client: EliteaClient,
   user: EliteaUser,
-  opts: { requested?: string; current?: number },
+  opts: { requested?: string; current?: number; allowPublic?: boolean },
 ): Promise<EliteaProject> {
-  const projects = sortProjects(await client.listProjects(user.personal_project_id), user);
+  const all = await client.listProjects(user.personal_project_id);
+  const projects = sortProjects(all, user);
   const personal = projects.find((p) => p.id === user.personal_project_id) ?? {
     id: user.personal_project_id,
     name: "Personal",
@@ -34,7 +35,9 @@ export async function chooseProject(
 
   if (opts.requested !== undefined) {
     const q = opts.requested.trim();
-    const match = projects.find((p) => String(p.id) === q) ?? projects.find((p) => p.name.toLowerCase() === q.toLowerCase());
+    // `-p` of a fork names the public project to fork a published agent from (#7980).
+    const pool = opts.allowPublic ? [...projects, ...all.filter((p) => p.id === PUBLIC_PROJECT_ID)] : projects;
+    const match = pool.find((p) => String(p.id) === q) ?? pool.find((p) => p.name.toLowerCase() === q.toLowerCase());
     if (!match) throw notFoundError(`Project "${q}" not found among your ${projects.length} projects — run \`elitea-cli projects\``);
     return match;
   }

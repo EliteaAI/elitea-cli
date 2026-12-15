@@ -30,6 +30,18 @@ function indent(text: string): string {
 }
 
 /** Human-readable view of an agent and one of its versions. */
+/**
+ * #7980 AC-20: a forked version carries `parent_project_id` and `parent_entity_id` in its meta
+ * (set by the fork route). Ids only: the source may be a project the reader can't open.
+ */
+function forkedFrom(version: AgentVersion, pipeline: boolean): string[] {
+  const meta = version.meta as { parent_project_id?: unknown; parent_entity_id?: unknown } | null | undefined;
+  const project = meta?.parent_project_id;
+  const entity = meta?.parent_entity_id;
+  if (project === undefined || project === null || entity === undefined || entity === null) return [];
+  return [`Forked from:     project ${String(project)}, ${pipeline ? "pipeline" : "agent"} ${String(entity)}`];
+}
+
 export function formatAgentDetails(
   agent: EliteaAgentDetails,
   version: AgentVersion,
@@ -53,6 +65,7 @@ export function formatAgentDetails(
     `Default version: ${defaultVersion ? `${defaultVersion.name} (${defaultVersion.id})` : "(none)"}`,
     "",
     `Version:         ${version.name} (${version.id})${version.status ? ` — ${version.status}` : ""}`,
+    ...forkedFrom(version, pipeline),
     `Model:           ${version.llm_settings?.model_name || "(project default)"}`,
     `Toolkits:        ${listOrNone(tools)}`,
     ...(pipeline && subagents.length === 0 ? [] : [`Sub-agents:      ${listOrNone(subagents)}`]),

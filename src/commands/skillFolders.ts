@@ -54,7 +54,7 @@ export function folderRefusal(err: unknown, extra?: string): unknown {
   return new CliError(lines.join("\n"), EXIT.conflict);
 }
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
@@ -64,7 +64,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** Bytes to `path` via a temporary file next to it, so a cut-off write leaves no half file. */
-async function writeBytes(path: string, data: Uint8Array): Promise<void> {
+export async function writeBytes(path: string, data: Uint8Array): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.part`;
   try {

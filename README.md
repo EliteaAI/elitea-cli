@@ -83,6 +83,10 @@ tested with 1.0.125).
 | `elitea-cli chats delete <id>…` | Delete chats |
 | `elitea-cli artifacts buckets list\|create\|retention\|delete` | Artifact buckets: list, create, change retention, delete with their files |
 | `elitea-cli artifacts ls\|upload\|download\|rm\|mv <bucket> …` | Files in a bucket: list, upload, download byte for byte, delete, rename |
+| `elitea-cli agents\|pipelines\|toolkits export <name>…` | Save items with their toolkits, nested agents and skills to one file ([Export, import and fork](#export-import-and-fork)) |
+| `elitea-cli agents\|pipelines\|toolkits import <file>` | Create items from an export file (.json, .md or .zip); `--dry-run` previews |
+| `elitea-cli agents\|pipelines\|toolkits\|skills fork <name> --to-project <p>` | Copy an item into another project |
+| `elitea-cli chats export\|import` | Save a chat to an encrypted file, or create a chat from one |
 | `elitea-cli launch claude\|codex` | Start Claude Code or Codex with EliteA as the model provider (`--check`: test the setup) |
 | `elitea-cli api <METHOD> <path>` | Call any EliteA API endpoint with the stored token |
 | `elitea-cli config list\|get\|set\|unset` | Show and change CLI settings (output, color, timeout) |
@@ -946,6 +950,122 @@ elitea-cli artifacts rm test-data old.json --yes
   attachments bucket (secret `default_attachment_bucket`) gets no warning: the CLI cannot read it.
 - File names with `%` are sent as typed (EliteA decodes the names in its query parameters twice;
   the CLI encodes them twice).
+
+## Export, import and fork
+
+Move agents, pipelines, toolkits and skills between projects and environments, back them up, or
+promote them in CI. Exports are files on your machine; imports and forks create **new** items
+(nothing is overwritten or merged).
+
+```
+$ elitea-cli agents export "Code reviewer" --env dev -O reviewer.json
+Exported 1 agent(s), 2 toolkit(s), 1 skill(s) to reviewer.json
+Credentials are not exported: the file names them, and the target project needs its own
+$ elitea-cli agents import reviewer.json --env prod -p 12 --dry-run
+$ elitea-cli agents import reviewer.json --env prod -p 12
+Imported: agent 'Code reviewer' (88)
+Reused: toolkit 'GitHub EL' (41) already in the project
+Needs configuration: toolkit 'Jira EL' (90) — missing credentials
+$ elitea-cli agents fork "Code reviewer" --to-project "Team QA"
+Forked agent 'Code reviewer' to Team QA as 51
+```
+
+### `export`
+
+`agents export <agent>… [--format json|md] [--agent-version v] [-O path|-] [--force]` (and
+`pipelines export` with `--pipeline-version`) saves every named item in one file, as the web UI's
+export does:
+
+- **JSON** (default, the one to import): `elitea_agents_<date>.json` with the agents and pipelines,
+  every toolkit they use, the agents and pipelines they call (nested), and their attached skills.
+- **Markdown** (`--format md`): `<name>.agent.md` / `<name>.pipeline.md` for one item without
+  dependencies, else a `.zip` of them. A ZIP sent to a path that doesn't end in `.zip` is saved as
+  `<path>.zip` (and the CLI says so).
+- `--agent-version` exports one version (by name or id; one item only). Default: every version.
+- `toolkits export <toolkit>…` saves toolkits as JSON (`elitea_toolkits_<date>.json`); there is no
+  Markdown for toolkits.
+- `-O -` writes the file to stdout; every message then goes to stderr. An existing local file
+  needs `--force`.
+
+**Not exported**: credential values, `connection_string`s, MCP headers, trigger secrets and index
+schedules. A toolkit names its credential (`elitea_title`); the target project needs a credential
+with that title. Exports that name credentials say so on stderr (`-q` hides it). Platform warnings
+(`_metadata.warnings`) are printed on stderr, one per line.
+
+### `import`
+
+`agents import <file|-> [--dry-run]` creates everything in the file in the active project (`-p`,
+`--env`); `pipelines import` and `toolkits import` are the same command. It takes:
+
+- a JSON export (the bundle above, or a list of items), and
+- `.agent.md`, `.pipeline.md` and `.zip` Markdown exports. They are read with the web UI's own
+  parser (ported), so a file imports the same from the CLI as from the UI. A ZIP's `.md` file that
+  can't be read is skipped with a message.
+
+What happens, as in the UI's import wizard:
+
+- **Toolkits** of the same type and name as one in the project are **reused** ("Reused: …");
+  a nested agent's toolkit is linked to the imported agent. A toolkit whose credential the project
+  lacks is created and marked "Needs configuration": set its credential before running the agent.
+- **Names** that exist already create a second item, with a note naming the existing one.
+- **Versions**: `latest` or empty names become `base`; a duplicate name keeps the first.
+- **Models**: a model the project doesn't have is replaced with the project's default model (else
+  its first model): "Changed model: agent '<name>' version '<v>' '<old>' → '<new>'". A project
+  without models keeps them, with a warning.
+- **Partial imports** list each item not imported and why, then "Imported k of n items", exit 6.
+  An agent with invalid conversation starters stops the whole file (nothing is created).
+
+`--dry-run` reads the file and the project's toolkits and credentials and prints one line per item
+(`Agent: …`, `Toolkit: … — reuse <id>|new|needs credential '<title>'|new (linked at import)`,
+`Skill: …`, version renames, model changes), then "Preview only: the import can differ if the
+project changes". Nothing is sent. `-q` prints the new agent and pipeline ids; `-o json` the
+platform's `{result, errors}`. A file of a newer export format (`_metadata.version` above 2) is
+imported with a warning.
+
+### `fork`
+
+`agents fork <agent> --to-project <p> [--agent-version v]` (also `pipelines fork`, `skills fork
+[--skill-version v]`, `toolkits fork <toolkit>…`) copies an item with its toolkits, nested agents
+and skills into another project, and records where it came from: `agents get` on the copy shows
+`Forked from: project <id>, agent <id>`.
+
+- The target is a team or private project where you are an editor. The same project is refused
+  (use `version create` for a copy), and so is the public project (publish to share there).
+  Without `--to-project`, a terminal asks; a script fails with exit 2.
+- The source is the active project or `-p`; `-p <public project>` forks a published agent into your
+  own project.
+- `toolkits fork` reports toolkits forked before as "Already in <project>: toolkit …".
+- No rights in the target → the platform's text and "You need editor rights in <p> to fork into
+  it", exit 4.
+
+### Chats
+
+- `chats export <id> [--attachments] [-O path] [--force]` saves the chat as EliteA exports it:
+  `.json.enc`, or `.zip.enc` with attachments and canvases. A private chat is exported by its owner
+  or a manager. `--summary` prints the message and attachment counts and the size without a file,
+  for anyone who can read the chat. A server without an encryption key sends a plain `.json`/`.zip`:
+  it is saved, with a warning that EliteA can't import it.
+- `chats import <file> [--yes] [--no-attachments] [--skip-participant <name|id>]…` uploads the file
+  (in 5 MB parts; a failed part is retried once), shows the preview (title, messages, attachments,
+  each participant as same, name only or not found) and asks `Import chat '<title>'?`. No, Ctrl-C,
+  or no terminal without `--yes` discards the upload on EliteA. Attachments that fail print
+  "Not imported: attachment '<name>'" and exit 6, with the chat imported.
+- There is no chat fork.
+
+### Exit codes
+
+| Exit | When |
+|---|---|
+| 0 | Done (a declined chat import too) |
+| 1 | A chat upload failed twice on the same part |
+| 2 | Bad usage: another file type, not an export, `--agent-version` with several items, the same or the public project as fork target, no `--to-project`/`--yes` outside a terminal |
+| 4 | No rights: import and fork need editor; private chats need their owner |
+| 5 | Unknown name or version; a pipeline given to `agents …` (or the reverse) |
+| 6 | The local file exists (use `--force`); something was not imported or forked; the platform refused the file |
+| 130 | Ctrl-C (a chat upload is discarded) |
+
+Claude Code, Codex and Copilot ask before every export, import or fork command (`--dry-run` and
+`--summary` too).
 
 ## Schedules and webhooks
 

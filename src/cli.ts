@@ -60,6 +60,15 @@ import {
 } from "./commands/chats.js";
 import { getCommand, versionsCommand } from "./commands/inspect.js";
 import {
+  exportApplicationsCommand,
+  exportToolkitsCommand,
+  forkApplicationCommand,
+  forkSkillCommand,
+  forkToolkitsCommand,
+  importCommand as importTransferCommand,
+} from "./commands/exportImport.js";
+import { exportCommand as chatExportCommand, importCommand as chatImportCommand } from "./commands/chatTransfer.js";
+import {
   RUN_HELP as SKILL_RUN_HELP,
   SKILL_STATUSES,
   createSkillCommand,
@@ -407,6 +416,77 @@ function authoringCommands(parent: Command, kind: ItemKind): void {
     .action((query: string, opts) => deleteCommand(kind, query, opts));
 }
 
+const TRANSFER_EXIT_HELP = `
+Exit codes: 0 done, 2 bad usage or not an export file, 4 no rights (import and fork need editor),
+5 unknown name or version, 6 a file exists (use --force) or something was not imported.`;
+
+/** export, import and fork under `agents` and `pipelines` (#7980). */
+function transferCommands(parent: Command, kind: ItemKind): void {
+  const plural = `${kind}s`;
+  const flag = kind === "pipeline" ? "--pipeline-version <name|id>" : "--agent-version <name|id>";
+  const common = (cmd: Command) => cmd.addOption(envOption()).option("-p, --project <id|name>", PROJECT_HELP);
+
+  common(
+    parent
+      .command("export")
+      .argument(`[${kind}...]`, `${kind} ids or names (picker in a terminal when omitted)`)
+      .description(`Save ${kind === "agent" ? "agents" : "pipelines"} with their toolkits, nested agents and skills to one file`),
+  )
+    .option("--format <format>", "json (default, for import) or md (Markdown; a .zip when there are dependencies)")
+    .option(flag, "export only this version (one item only; default: every version)")
+    .option("-O, --out <path>", "file or folder to save to; - writes to stdout (default: ./<EliteA's file name>)")
+    .option("--force", "replace an existing local file")
+    .option("-o, --output <format>", "text, json or yaml ({path, bytes, applications, toolkits, skills})")
+    .addHelpText(
+      "after",
+      `\nCredentials are never exported: toolkits name theirs, and the target project needs its own.\n\nExamples:\n  elitea-cli ${plural} export "Code reviewer" -O reviewer.json\n  elitea-cli ${plural} export 42 43 --format md -O reviewers.zip\n  elitea-cli ${plural} export 42 ${flag.split(" ")[0]} v2 -O - > v2.json\n${TRANSFER_EXIT_HELP}`,
+    )
+    .action((queries: string[], opts) => exportApplicationsCommand(kind, queries, opts));
+
+  importCommandFor(parent, plural);
+
+  common(
+    parent
+      .command("fork")
+      .argument(`[${kind}]`, `${kind} id or name (picker in a terminal when omitted)`)
+      .description(`Copy ${kind === "agent" ? "an agent" : "a pipeline"} with its toolkits, nested agents and skills into another project`),
+  )
+    .option("--to-project <id|name>", "the project to fork into (picker in a terminal when omitted)")
+    .option(flag, "fork only this version (default: every version)")
+    .option("-o, --output <format>", "text, json or yaml (the platform's {result, errors})")
+    .addHelpText(
+      "after",
+      `\nThe source is the active project or -p (the public project too, to fork a published ${kind}).\nThe target is a team or private project where you are an editor; not the public project.\n\nExamples:\n  elitea-cli ${plural} fork "Code reviewer" --to-project "Team QA"\n  elitea-cli ${plural} fork 42 -p 1 --to-project 12\n${TRANSFER_EXIT_HELP}`,
+    )
+    .action((query: string | undefined, opts) => forkApplicationCommand(kind, query, opts));
+}
+
+/** `agents|pipelines|toolkits import`: one command; the file decides what is created (AC-7). */
+function importCommandFor(parent: Command, plural: string): void {
+  parent
+    .command("import")
+    .argument("<file>", "a .json, .md or .zip export file; - reads JSON or Markdown from stdin")
+    .description("Create agents, pipelines, toolkits and skills from an export file")
+    .addOption(envOption())
+    .option("-p, --project <id|name>", PROJECT_HELP)
+    .option("--dry-run", "list what would be created or reused and send nothing")
+    .option("-o, --output <format>", "text, json or yaml (the platform's {result, errors})")
+    .addHelpText(
+      "after",
+      `
+Toolkits that exist in the project (same type and name) are reused; a toolkit whose credential is
+missing is created and needs configuration. Names that exist already create another item. A model
+the project does not have becomes the project's default model. -q prints the new agent ids.
+
+Examples:
+  elitea-cli ${plural} import reviewer.json --dry-run
+  elitea-cli ${plural} import reviewer.json --env prod -p 12
+  elitea-cli ${plural} import reviewers.zip
+${TRANSFER_EXIT_HELP}`,
+    )
+    .action(importTransferCommand);
+}
+
 const RUN_EXIT_HELP = `
 Exit codes: 0 finished (or accepted with --no-wait), 1 the run failed, 2 bad usage,
 3 not logged in, 4 forbidden, 5 unknown name, 7 limit or budget, 8 still running or waiting
@@ -440,6 +520,7 @@ versionsOptions(agents.command("versions").argument("<agent>", "agent id or name
   .action((query: string, opts) => versionsCommand("agent", query, opts));
 
 authoringCommands(agents, "agent");
+transferCommands(agents, "agent");
 
 runOptions(
   agents
@@ -525,6 +606,7 @@ versionsOptions(pipelines.command("versions").argument("<pipeline>", "pipeline i
   .action((query: string, opts) => versionsCommand("pipeline", query, opts));
 
 authoringCommands(pipelines, "pipeline");
+transferCommands(pipelines, "pipeline");
 
 pipelines
   .command("validate")
@@ -765,6 +847,13 @@ skillCommon(skills.command("import").argument("<file>", "a .md, .zip or .skill f
   .option("-o, --output <format>", WRITE_OUTPUT_HELP)
   .addHelpText("after", "\nA name that exists already creates another skill (a note says so).\n\nExample:\n  elitea-cli skills import release-notes.zip -p 12")
   .action(importCommand);
+
+skillCommon(skills.command("fork").argument("[skill]", "skill id or name (picker in a terminal when omitted)").description("Copy a skill version into another project"))
+  .option("--to-project <id|name>", "the project to fork into (picker in a terminal when omitted)")
+  .option("--skill-version <name|id>", "version to copy (default: the default version); it becomes base in the target")
+  .option("-o, --output <format>", "text, json or yaml (the platform's {result, errors})")
+  .addHelpText("after", `\nThe target is a team or private project where you are an editor; not the public project.\n\nExample:\n  elitea-cli skills fork release-notes --to-project "Team QA"\n${TRANSFER_EXIT_HELP}`)
+  .action(forkSkillCommand);
 
 const agentSkills = agents
   .command("skills")
@@ -1046,6 +1135,25 @@ toolkitCommon(toolkits.command("delete").argument("<toolkit>", "toolkit id or na
   .addHelpText("after", "\nExample:\n  elitea-cli toolkits delete 115 --yes")
   .action(toolkitDeleteCommand);
 
+toolkitCommon(toolkits.command("export").argument("<toolkit...>", "toolkit ids or names").description("Save toolkits to a JSON file (credentials are named, never exported)"))
+  .option("--format <format>", "json (the only format for toolkits)")
+  .option("-O, --out <path>", "file or folder to save to; - writes to stdout (default: ./elitea_toolkits_<date>.json)")
+  .option("--force", "replace an existing local file")
+  .option("-o, --output <format>", "text, json or yaml ({path, bytes, toolkits})")
+  .addHelpText("after", `\nExample:\n  elitea-cli toolkits export "Jira EL" "GitHub EL" -O toolkits.json\n${TRANSFER_EXIT_HELP}`)
+  .action(exportToolkitsCommand);
+
+importCommandFor(toolkits, "toolkits");
+
+toolkitCommon(toolkits.command("fork").argument("<toolkit...>", "toolkit ids or names").description("Copy toolkits into another project"))
+  .option("--to-project <id|name>", "the project to fork into (picker in a terminal when omitted)")
+  .option("-o, --output <format>", "text, json or yaml (the platform's {result, already_exists, errors})")
+  .addHelpText(
+    "after",
+    `\nA toolkit forked before is reported as already in the target. A toolkit whose credential the target\nlacks is created and needs configuration.\n\nExample:\n  elitea-cli toolkits fork "Jira EL" --to-project "Team QA"\n${TRANSFER_EXIT_HELP}`,
+  )
+  .action(forkToolkitsCommand);
+
 const chats = program
   .command("chats")
   .description("List, read, continue and delete your EliteA chats (numeric chat ids, see `chats list`)")
@@ -1094,6 +1202,42 @@ chatCommon(chats.command("delete").argument("<id...>", "numeric chat ids").descr
   )
   .action(async (ids: string[], opts) => {
     process.exitCode = await chatDeleteCommand(ids, opts);
+  });
+
+chatCommon(chats.command("export").argument("<id>", "numeric chat id").description("Save a chat to an encrypted file that EliteA can import (.json.enc, or .zip.enc with attachments)"))
+  .option("--attachments", "include attachments and canvases (a .zip.enc)")
+  .option("--summary", "print the message and attachment counts and the size; write nothing")
+  .option("-O, --out <path>", "file or folder to save to; - writes to stdout (default: ./<EliteA's file name>)")
+  .option("--force", "replace an existing local file")
+  .option("-o, --output <format>", "text, json or yaml")
+  .addHelpText(
+    "after",
+    "\nA private chat is exported by its owner or a project manager; --summary works for anyone who can read it.\n\nExamples:\n  elitea-cli chats export 512 --summary\n  elitea-cli chats export 512 --attachments -O review-chat.zip.enc",
+  )
+  .action(chatExportCommand);
+
+chatCommon(chats.command("import").argument("<file>", "a .json.enc or .zip.enc chat export").description("Create a chat from an exported chat file, after a preview"))
+  .option("-y, --yes", "import without asking (needed outside a terminal)")
+  .option("--no-attachments", "import the messages without attachments")
+  .option("--skip-participant <name|id>", "leave this participant out (repeatable)", collect)
+  .option("-o, --output <format>", "text, json or yaml (the platform's {conversation, failed_attachments})")
+  .addHelpText(
+    "after",
+    `
+The file is uploaded (in parts when large) and previewed: messages, attachments, and each
+participant as same, name only or not found. Saying no, Ctrl-C, or no terminal without --yes
+discard the upload; nothing stays on EliteA.
+
+Exit codes: 0 imported (or declined), 1 the upload failed, 2 bad usage or no --yes outside a
+terminal, 6 refused (too large, public project, expired) or some attachments were not imported,
+130 Ctrl-C.
+
+Examples:
+  elitea-cli chats import review-chat.zip.enc
+  elitea-cli chats import review-chat.json.enc --yes --skip-participant "Old bot"`,
+  )
+  .action(async (file: string, opts) => {
+    process.exitCode = await chatImportCommand(file, opts);
   });
 
 const artifacts = program

@@ -4,9 +4,12 @@ import { requireSession } from "../session.js";
 import { chooseProject } from "./project.js";
 
 /** The session client and the project to work in: `-p` for this command only, else the active one. */
-export async function projectSession(project: string | undefined): Promise<{ client: EliteaClient; projectId: number; baseUrl: string }> {
+export async function projectSession(
+  project: string | undefined,
+  opts: { allowPublic?: boolean } = {},
+): Promise<{ client: EliteaClient; projectId: number; baseUrl: string }> {
   const { client, projectId: activeProjectId, url } = await requireSession();
-  const projectId = project === undefined ? activeProjectId : (await chooseProject(client, await client.getUser(), { requested: project })).id;
+  const projectId = project === undefined ? activeProjectId : (await chooseProject(client, await client.getUser(), { requested: project, allowPublic: opts.allowPublic })).id;
   ctx.projectId = projectId;
   return { client, projectId, baseUrl: url };
 }

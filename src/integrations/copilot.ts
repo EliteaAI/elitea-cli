@@ -94,7 +94,8 @@ description: >-
   Use for anything about EliteA: the current EliteA project, user or server; EliteA projects,
   agents and pipelines (list, show, run, create, change, version, validate, delete); EliteA
   credentials, toolkits (create, test, attach to agents), chats (list, read, continue, delete),
-  skills and artifact buckets and files. Triggers: "which project are we in", "what agents do we
+  skills and artifact buckets and files; export, import and fork of agents, pipelines, toolkits
+  and skills, chat export and import. Triggers: "which project are we in", "what agents do we
   have", "ask the … agent", "run the … pipeline", "create an agent", "change the … agent's
   instructions", "delete the … agent", "what toolkits do we have", "my chats", "upload … to the …
   bucket", "EliteA", "my project".
