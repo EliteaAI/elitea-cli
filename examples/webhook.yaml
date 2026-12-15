@@ -1,0 +1,18 @@
+# elitea-cli webhooks create -f examples/webhook.yaml --secret-file ~/.pr-review.secret
+# The platform's create body, with type for the sender. A webhook has no cron, timezone or stop date.
+name: pr-review
+description: Reviews each pull request GitHub sends
+type: github                   # github | gitlab | custom
+agent: Code reviewer
+# version: v2                  # default: the agent's default version
+prompt: Review the pull request in this GitHub event and list the problems you find.
+approval_rule: pause_and_ask
+# GitLab: how GitLab proves the request
+#   type: gitlab
+#   gitlab_auth_method: secret_token      # EliteA makes the secret; paste it into GitLab's Secret token
+#   gitlab_auth_method: signing_token     # GitLab makes it: give it here, it is never shown again
+#   signing_secret_value: whsec_…
+#
+# Every toolkit of the agent must run without a person signed in, or the save is refused.
+# The secret is shown once. --secret-file writes it to a new 0600 file; never paste it into a chat.
+# Then point the sender at the URL that `create` prints (also: elitea-cli webhooks get pr-review).

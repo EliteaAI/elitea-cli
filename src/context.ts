@@ -48,7 +48,9 @@ export function colorEnabled(): boolean {
   return ctx.color && !process.env.NO_COLOR && ctx.settings.color !== "never";
 }
 
-const RUN_COMMANDS = ["agents run", "agents chat", "pipelines run", "skills run", "chats send", "toolkits test", "credentials test"];
+// #7978 open question 2: token_scope.py names only a schedule's `/run` (Run now, and a webhook's
+// sample run) as `run`; every other schedule write — test_run and decision too — is `build`.
+const RUN_COMMANDS = ["agents run", "agents chat", "pipelines run", "skills run", "chats send", "toolkits test", "credentials test", "schedules run", "webhooks test"];
 const BUILD_COMMANDS = [
   ...["agents", "pipelines", "skills"].flatMap((r) => ["create", "update", "edit", "delete", "version create", "version default"].map((v) => `${r} ${v}`)),
   "agents toolkits add",
@@ -63,6 +65,9 @@ const BUILD_COMMANDS = [
   ...["toolkits", "credentials"].flatMap((r) => ["create", "update", "delete"].map((v) => `${r} ${v}`)),
   // Artifact writes are `build` for scoped tokens (no artifacts route is named in token_scope.py).
   ...["buckets create", "buckets retention", "buckets delete", "upload", "rm", "mv"].map((v) => `artifacts ${v}`),
+  ...["schedules", "webhooks"].flatMap((r) => ["create", "update", "edit", "delete", "pause", "resume", "decide"].map((v) => `${r} ${v}`)),
+  "schedules test-run",
+  "webhooks rotate-secret",
 ];
 
 /** The scoped-token operation for a command path like "agents run" (AC-9 table). */

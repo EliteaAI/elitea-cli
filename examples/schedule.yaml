@@ -1,0 +1,26 @@
+# elitea-cli schedules create -f examples/schedule.yaml
+# The platform's create body. Names in place of ids: agent / pipeline (+ version), or toolkit + index_name.
+name: nightly-report
+description: Weekday summary of the open pull requests
+agent: Code reviewer
+# version: v2                  # default: the agent's default version
+cron: "0 2 * * 1-5"            # 5 parts: minute hour day month weekday; at least 5 minutes apart
+timezone: Europe/Berlin        # an IANA time zone name
+# expires_at: 2027-06-30       # optional stop date: the last day it runs, in its time zone
+prompt: Summarize the open pull requests of {{ repo }}, at most {{ limit }} of them.
+variables:
+  - name: repo
+    value: elitea-cli
+  - name: limit
+    value: "20"
+# pause_and_ask (default): a run waits for you before a sensitive tool.
+# run_without_asking: it goes on; EliteA lists the sensitive tools and asks for your consent,
+# and you type the schedule name to confirm (--confirm-name <name> in scripts).
+approval_rule: pause_and_ask
+# enabled: false               # save it switched off; later: elitea-cli schedules resume nightly-report
+
+# A pipeline:   pipeline: Release notes   run_mode: entry_point   (no prompt)
+# A toolkit index (re-indexed at most once a day):
+#   toolkit: confluence
+#   index_name: docs
+#   cron: "0 3 * * 0"

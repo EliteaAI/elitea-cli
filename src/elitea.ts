@@ -527,8 +527,11 @@ export class EliteaClient {
     return this.fail(method, path, res);
   }
 
-  /** A response that is not 2xx as the CLI error for it (AC-8…AC-12). */
-  private async fail(method: HttpMethod, path: string, res: Response): Promise<never> {
+  /**
+   * A response that is not 2xx as the CLI error for it (AC-8…AC-12). Public for callers that read
+   * the error body themselves first (the Schedules refusals carry data) and hand the rest back here.
+   */
+  async fail(method: HttpMethod, path: string, res: Response): Promise<never> {
     const bare = path.split("?")[0]!;
     if (res.status === 401) throw new AuthError();
     if (res.status >= 300 && res.status < 400) {

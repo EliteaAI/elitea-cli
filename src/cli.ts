@@ -85,6 +85,22 @@ import {
   skillFilesCommand,
 } from "./commands/skillFolders.js";
 import { runCommand } from "./commands/run.js";
+import {
+  createCommand as scheduleCreateCommand,
+  decideCommand as scheduleDecideCommand,
+  deleteCommand as scheduleDeleteCommand,
+  editCommand as scheduleEditCommand,
+  getCommand as scheduleGetCommand,
+  historyCommand as scheduleHistoryCommand,
+  listCommand as scheduleListCommand,
+  pauseCommand as schedulePauseCommand,
+  resumeCommand as scheduleResumeCommand,
+  rotateSecretCommand,
+  runCommand as scheduleRunCommand,
+  testCommand as webhookTestCommand,
+  testRunCommand as scheduleTestRunCommand,
+  updateCommand as scheduleUpdateCommand,
+} from "./commands/schedules.js";
 import { subagentAddCommand, subagentListCommand, subagentRemoveCommand } from "./commands/subagents.js";
 import { envAddCommand, envListCommand, envRemoveCommand, envUseCommand } from "./commands/env.js";
 import { integrationList, launchCommand } from "./commands/launch.js";
@@ -1250,6 +1266,232 @@ no models, --check failed), 2 usage, 3 not logged in or the token expired, 4 for
   )
   .action(async (name: string | undefined, args: string[], opts) => {
     process.exitCode = await launchCommand(name, args, opts);
+  });
+
+// #7978: schedules and webhooks. One table on EliteA; each group sees only its own rows.
+const scheduleCommon = (cmd: Command) => cmd.addOption(envOption()).option("-p, --project <id|name>", PROJECT_HELP);
+const scheduleOutput = (cmd: Command, shape = "the platform's object, plus cli: {kind, url}") =>
+  cmd.option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: ${shape}`).option("--json", "same as -o json");
+const SCHEDULE_NAME = "id, exact name, name in any case, or a unique part";
+const WAIT_HELP = "wait until the run ends: success exit 0, failed/blocked/skipped exit 1, waiting for approval exit 8";
+const TIMEOUT_HELP = "with --wait: stop waiting after this long, 1–240 minutes (default: settings.timeout, else 30)";
+const CONFIRM_NAME_HELP = 'the schedule name, to confirm "Run without asking" outside a terminal';
+const SECRET_FILE_HELP = "write the new secret to this new file (mode 0600) instead of printing it";
+const RUN_STATUSES_HELP = "success, failed, skipped, blocked, waiting_for_approval, running";
+
+function scheduleListOptions(cmd: Command, kind: "schedule" | "webhook"): Command {
+  scheduleOutput(scheduleCommon(cmd), "the platform's rows");
+  if (kind === "schedule") {
+    cmd.option("--agent <name>", "only schedules of this agent").option("--pipeline <name>", "only schedules of this pipeline");
+  } else {
+    cmd.option("--type <type>", "only webhooks from this sender: github, gitlab or custom");
+  }
+  return cmd
+    .option("-s, --search <text>", `only ${kind}s whose name, target or index matches`)
+    .option("--paused", "only the switched-off ones")
+    .option("--on", "only the switched-on ones")
+    .option("--last-status <status>", `only those whose last run has this status: ${RUN_STATUSES_HELP}`)
+    .option("--limit <n>", `show at most n ${kind}s`);
+}
+
+const SCHEDULE_FILE_HELP = `
+The file is the platform's create body, in JSON or YAML (see examples/schedule.yaml):
+  name, description, cron (5 parts), timezone (IANA), expires_at (YYYY-MM-DD, optional),
+  agent: <name> | pipeline: <name> (and version: <name>, default: the default version),
+  or toolkit: <name> with index_name: <index>; or the ids entity_type, application_id, version_id,
+  toolkit_id. run_mode entry_point|prompt, prompt, variables [{name, value}],
+  approval_rule pause_and_ask (default) | run_without_asking, enabled (default true).
+Sensitive tools: EliteA lists them and the CLI asks before saving; --yes consents (the tools are
+still listed). "Run without asking" also needs the schedule name: typed in a terminal, else
+--confirm-name <name>.`;
+
+const WEBHOOK_FILE_HELP = `
+The file is the platform's create body, in JSON or YAML (see examples/webhook.yaml):
+  name, description, type github|gitlab|custom, agent: <name> | pipeline: <name>
+  (and version: <name>), prompt, variables, approval_rule; GitLab: gitlab_auth_method
+  secret_token|signing_token, and signing_secret_value (whsec_…) for signing_token.
+The secret is shown once, on its own line ("Save this secret now"); --secret-file writes it to a new
+0600 file instead. Never paste it into a chat. Every toolkit must run without a person signed in.`;
+
+function scheduleGroup(kind: "schedule" | "webhook"): Command {
+  const group = kind === "schedule" ? "schedules" : "webhooks";
+  const description =
+    kind === "schedule"
+      ? "Create, change, pause, resume, run and delete schedules of agents, pipelines and toolkit indexes; see their runs (no subcommand: list)"
+      : "Create, change, pause, resume, try and delete webhooks that run agents and pipelines; rotate their secrets (no subcommand: list)";
+  const cmd = scheduleListOptions(program.command(group).description(description), kind)
+    .enablePositionalOptions()
+    .argument("[subcommand]")
+    .allowExcessArguments()
+    .action((sub: string | undefined, opts) => {
+      if (sub !== undefined) {
+        const known = cmd.commands.map((c) => c.name()).join(", ");
+        throw usageError(`Unknown command '${group} ${sub}'. Commands: ${known} — see \`elitea-cli ${group} --help\``);
+      }
+      return scheduleListCommand(kind, opts);
+    });
+
+  const columns =
+    kind === "schedule"
+      ? "ID NAME TARGET CRON TIMEZONE NEXT RUN LAST RUN STATE (admins: OWNER after NAME); times in the schedule's time zone"
+      : "ID NAME TARGET TYPE LAST DELIVERY RUNNING STATE URL (admins: OWNER after NAME)";
+  scheduleListOptions(cmd.command("list").description(`List your ${group}${kind === "schedule" ? " (cron and toolkit index)" : ""}; admins see every owner's`), kind)
+    .addHelpText("after", `\nColumns: ${columns}.\n\nExamples:\n  elitea-cli ${group} list${kind === "schedule" ? " --agent \"Code reviewer\" --paused" : " --type github"}\n  elitea-cli ${group} list -o json`)
+    .action((opts) => scheduleListCommand(kind, opts));
+
+  scheduleOutput(scheduleCommon(cmd.command("get").argument(`[${kind}]`, `${SCHEDULE_NAME} (picker when omitted)`).description(`Show a ${kind}; -o yaml is the file update -f takes`)))
+    .addHelpText("after", `\nNo secret is ever shown.\n\nExamples:\n  elitea-cli ${group} get nightly-report\n  elitea-cli ${group} get nightly-report -o yaml > ${kind}.yaml`)
+    .action((name: string | undefined, opts) => scheduleGetCommand(kind, name, opts));
+
+  const create = scheduleOutput(
+    scheduleCommon(cmd.command("create").description(`Create a ${kind} from a JSON or YAML file`)),
+    kind === "webhook" ? "the platform's object, plus secret and cli: {kind, url, webhook_url}" : undefined,
+  )
+    .option("-f, --file <path>", "the create body; - reads stdin")
+    .option("--confirm-name <name>", CONFIRM_NAME_HELP);
+  if (kind === "webhook") create.option("--secret-file <path>", SECRET_FILE_HELP);
+  create
+    .addHelpText("after", `${kind === "schedule" ? SCHEDULE_FILE_HELP : WEBHOOK_FILE_HELP}\n\nExamples:\n  elitea-cli ${group} create -f ${kind === "schedule" ? "nightly.yaml" : "pr-review.yaml --secret-file ~/.pr-review.secret"}`)
+    .action(async (opts) => {
+      process.exitCode = await scheduleCreateCommand(kind, opts);
+    });
+
+  scheduleOutput(scheduleCommon(cmd.command("update").argument(`<${kind}>`, SCHEDULE_NAME).description(`Change a ${kind} from a file (as get -o yaml prints it)`)))
+    .option("-f, --file <path>", "the file; - reads stdin")
+    .option("--dry-run", "print a unified diff and send nothing")
+    .option("--confirm-name <name>", CONFIRM_NAME_HELP)
+    .addHelpText(
+      "after",
+      `
+Only changed fields are sent; fields left out keep their value; server fields (id, owner, next_run,
+last_run…, webhook_url, cli…) are ignored; variables compare by name. pause/resume switch it on
+or off, not the file. Changed on EliteA since the file was read → asks (--yes overwrites).
+
+Examples:
+  elitea-cli ${group} get nightly-report -o yaml > s.yaml
+  elitea-cli ${group} update nightly-report -f s.yaml --dry-run`,
+    )
+    .action((name: string, opts) => scheduleUpdateCommand(kind, name, opts));
+
+  scheduleOutput(scheduleCommon(cmd.command("edit").argument(`<${kind}>`, SCHEDULE_NAME).description(`Edit a ${kind} as YAML in $VISUAL / $EDITOR`)))
+    .option("--confirm-name <name>", CONFIRM_NAME_HELP)
+    .action((name: string, opts) => scheduleEditCommand(kind, name, opts));
+
+  scheduleOutput(scheduleCommon(cmd.command("delete").argument(`<${kind}>`, SCHEDULE_NAME).description(`Delete a ${kind}${kind === "schedule" ? "; its run chats stay" : "; deliveries to its URL fail"}`)))
+    .option("--yes", "don't ask")
+    .action((name: string, opts) => scheduleDeleteCommand(kind, name, opts));
+
+  scheduleOutput(scheduleCommon(cmd.command("pause").argument(`<${kind}>`, SCHEDULE_NAME).description(`Switch a ${kind} off; a run in progress goes on`))).action((name: string, opts) =>
+    schedulePauseCommand(kind, name, opts),
+  );
+  scheduleOutput(scheduleCommon(cmd.command("resume").argument(`<${kind}>`, SCHEDULE_NAME).description(`Switch a ${kind} on again`))).action((name: string, opts) =>
+    scheduleResumeCommand(kind, name, opts),
+  );
+
+  scheduleOutput(
+    scheduleCommon(cmd.command("history").argument(`<${kind}>`, SCHEDULE_NAME).argument("[run]", "a run id: show that run").description(`List the runs of a ${kind}, newest first, or show one run`)),
+    "the platform's rows (or the run)",
+  )
+    .option("--status <status>", `only runs with this status: ${RUN_STATUSES_HELP}`)
+    .option("--trigger <trigger>", "only runs started by cron, manual, test or webhook")
+    .option("--limit <n>", "show at most n runs, 1–1000 (default 20)")
+    .addHelpText(
+      "after",
+      `\nColumns: RUN STATUS TRIGGER VERSION STARTED DURATION TOKENS COST REQUESTED BY.\n\nExamples:\n  elitea-cli ${group} history nightly-report --status failed\n  elitea-cli ${group} history nightly-report 913`,
+    )
+    .action((name: string, run: string | undefined, opts) => scheduleHistoryCommand(kind, name, run, opts));
+
+  scheduleOutput(
+    scheduleCommon(
+      cmd
+        .command("decide")
+        .argument(`<${kind}>`, SCHEDULE_NAME)
+        .argument("<run>", "the id of a run waiting for approval")
+        .argument("<action>", "approve or reject")
+        .description("Approve or reject a run that waits for approval (only the owner decides)"),
+    ),
+    "{run_id, status}",
+  )
+    .option("--yes", "approve without asking")
+    .addHelpText("after", `\nA run that has a chat is decided in that chat.\n\nExamples:\n  elitea-cli ${group} decide nightly-report 913 approve`)
+    .action((name: string, run: string, action: string, opts) => scheduleDecideCommand(kind, name, run, action, opts));
+  return cmd;
+}
+
+const schedulesGroup = scheduleGroup("schedule");
+scheduleOutput(scheduleCommon(schedulesGroup.command("run").argument("<schedule>", SCHEDULE_NAME).description("Start a run of a schedule now")), "{run_id}, or the run with --wait")
+  .option("--wait", WAIT_HELP)
+  .option("--timeout <minutes>", TIMEOUT_HELP)
+  .addHelpText(
+    "after",
+    "\nThe run acts as you and pauses before sensitive actions; the schedule's owner approves them.\n\nExamples:\n  elitea-cli schedules run nightly-report --wait",
+  )
+  .action(async (name: string, opts) => {
+    process.exitCode = await scheduleRunCommand(name, opts);
+  });
+
+scheduleOutput(
+  scheduleCommon(
+    schedulesGroup
+      .command("test-run")
+      .argument("[action]", "with --decide: approve or reject")
+      .description("Run a schedule file once without saving it; list, show or decide your test runs"),
+  ),
+  "{run_id}, the runs, or the run",
+)
+  .option("-f, --file <path>", "the create body to try; - reads stdin")
+  .option("--wait", WAIT_HELP)
+  .option("--timeout <minutes>", TIMEOUT_HELP)
+  .option("--confirm-name <name>", CONFIRM_NAME_HELP)
+  .option("--list", "list your test runs of --agent, --pipeline or --toolkit/--index (EliteA keeps the newest 50)")
+  .option("--show <run>", "show one test run (name its --agent, --pipeline or --toolkit/--index)")
+  .option("--decide <run>", "approve or reject a waiting test run")
+  .option("--agent <name>", "with --list/--show: the agent")
+  .option("--pipeline <name>", "with --list/--show: the pipeline")
+  .option("--toolkit <name>", "with --list/--show: the toolkit (with --index)")
+  .option("--index <name>", "with --toolkit: the index")
+  .option("--status <status>", "with --list: only runs with this status")
+  .option("--limit <n>", "with --list: show at most n runs (1–50)")
+  .option("--yes", "consent to sensitive tools / approve without asking")
+  .addHelpText(
+    "after",
+    "\nExamples:\n  elitea-cli schedules test-run -f nightly.yaml --wait\n  elitea-cli schedules test-run --list --agent \"Code reviewer\"\n  elitea-cli schedules test-run --decide 914 approve",
+  )
+  .action(async (action: string | undefined, opts) => {
+    process.exitCode = await scheduleTestRunCommand(action, opts);
+  });
+
+const webhooksGroup = scheduleGroup("webhook");
+scheduleOutput(
+  scheduleCommon(webhooksGroup.command("test").argument("<webhook>", SCHEDULE_NAME).description("Try a webhook with a sample body, as a test delivery")),
+  "{run_id}, or the run with --wait",
+)
+  .option("-f, --file <path>", "the sample body (at most 512 KB); - reads stdin")
+  .option("--wait", WAIT_HELP)
+  .option("--timeout <minutes>", TIMEOUT_HELP)
+  .addHelpText(
+    "after",
+    "\nThe sample body is not stored on EliteA. The run acts as you; the owner approves its pauses.\n\nExamples:\n  elitea-cli webhooks test pr-review -f sample-pr.json --wait",
+  )
+  .action(async (name: string, opts) => {
+    process.exitCode = await webhookTestCommand(name, opts);
+  });
+
+scheduleOutput(
+  scheduleCommon(webhooksGroup.command("rotate-secret").argument("<webhook>", SCHEDULE_NAME).description("Give a webhook a new secret; the old one keeps working for 24 hours")),
+  "the platform's object, plus secret",
+)
+  .option("--now", "replace it at once: senders with the old secret fail")
+  .option("--secret-file <path>", SECRET_FILE_HELP)
+  .option("--signing-secret <whsec>", "GitLab signing-token webhooks: the new token GitLab issued")
+  .option("--signing-secret-file <path>", "the same, read from a file (- reads stdin)")
+  .option("--yes", "don't ask")
+  .addHelpText(
+    "after",
+    "\nThe new secret is printed once on its own line, unless --secret-file takes it.\n\nExamples:\n  elitea-cli webhooks rotate-secret pr-review --secret-file ~/.pr-review.secret.new\n  elitea-cli webhooks rotate-secret pr-review --now --yes",
+  )
+  .action(async (name: string, opts) => {
+    process.exitCode = await rotateSecretCommand(name, opts);
   });
 
 const config = program
