@@ -149,11 +149,13 @@
     "@inquirer/prompts": "^8.7.2",
     "@napi-rs/keyring": "^2.1.0",
     "commander": "^15.0.0",
+    "js-yaml": "^4.3.2",
     "open": "^11.0.4",
     "smol-toml": "^1.9.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^26.6.3",
     "tsup": "^9.0.0",
     "typescript": "^7.0.2",
