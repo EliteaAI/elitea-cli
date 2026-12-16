@@ -1,4 +1,5 @@
 import { ctx, isDebug } from "./context.js";
+import type { ApiFolderType, Folder, FolderItem } from "./foldersCore.js";
 import type { IndexRow, IndexSummary } from "./indexesCore.js";
 import { BUSY_MESSAGE, httpErrorMessage, parseErrorBody, platformText } from "./platformError.js";
 
@@ -421,6 +422,21 @@ export interface ListAgentsOptions {
   authorId?: number;
   /** Stop after this many rows. */
   maxTotal?: number;
+  /** Only these ids (a folder's items, #7997): read in chunks of 100; [] lists nothing. */
+  ids?: number[];
+}
+
+/**
+ * Rows of `ids` only, one request per chunk of 100 ids (the list routes' `ids` filter takes at
+ * most 100), in the order of the chunks; `max` cuts the result.
+ */
+async function byIdChunks<T>(ids: number[], max: number | undefined, read: (chunk: number[]) => Promise<T[]>): Promise<T[]> {
+  const rows: T[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    rows.push(...(await read(ids.slice(i, i + 100))));
+    if (max !== undefined && rows.length >= max) break;
+  }
+  return max === undefined ? rows : rows.slice(0, max);
 }
 
 /**
@@ -570,6 +586,14 @@ export class EliteaClient {
    * "pipeline" returns only them, "all" both.
    */
   async listAgents(projectId: number, opts: ListAgentsOptions = {}): Promise<EliteaAgent[]> {
+    if (opts.ids) {
+      return byIdChunks(opts.ids, opts.maxTotal, async (chunk) => {
+        const params = this.agentParams({ ...opts, ids: undefined }, chunk.length, 0);
+        params.set("ids", chunk.join(","));
+        const page = await this.get<{ rows: EliteaAgent[] }>(`/api/v2/elitea_core/applications/prompt_lib/${projectId}?${params}`);
+        return page.rows;
+      });
+    }
     const pageSize = opts.pageSize ?? 100;
     const type = opts.type ?? "agent";
     const max = opts.maxTotal ?? Infinity;
@@ -577,18 +601,24 @@ export class EliteaClient {
     for (;;) {
       const limit = Math.min(pageSize, max - agents.length);
       if (limit <= 0) return agents;
-      const params = new URLSearchParams({ limit: String(limit), offset: String(agents.length) });
-      if (opts.query) params.set("query", opts.query);
-      if (type !== "all") params.set("agents_type", type === "agent" ? "classic" : "pipeline");
-      if (opts.tagIds?.length) params.set("tags", opts.tagIds.join(","));
-      if (opts.statuses?.length) params.set("statuses", opts.statuses.join(","));
-      if (opts.authorId !== undefined) params.set("author_id", String(opts.authorId));
+      const params = this.agentParams({ ...opts, type }, limit, agents.length);
       const page = await this.get<{ total: number; rows: EliteaAgent[] }>(
         `/api/v2/elitea_core/applications/prompt_lib/${projectId}?${params}`,
       );
       agents.push(...page.rows);
       if (page.rows.length === 0 || agents.length >= page.total) return agents;
     }
+  }
+
+  private agentParams(opts: ListAgentsOptions, limit: number, offset: number): URLSearchParams {
+    const type = opts.type ?? "agent";
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (opts.query) params.set("query", opts.query);
+    if (type !== "all") params.set("agents_type", type === "agent" ? "classic" : "pipeline");
+    if (opts.tagIds?.length) params.set("tags", opts.tagIds.join(","));
+    if (opts.statuses?.length) params.set("statuses", opts.statuses.join(","));
+    if (opts.authorId !== undefined) params.set("author_id", String(opts.authorId));
+    return params;
   }
 
   /** Agent with its versions; `version_details` is the default version. */
@@ -651,7 +681,20 @@ export class EliteaClient {
    * Credentials of the project, then (`includeShared`) those the public project shares. Every page
    * is read; `type` filters on the server.
    */
-  async listCredentials(projectId: number, opts: { type?: string; includeShared?: boolean } = {}): Promise<Credential[]> {
+  async listCredentials(projectId: number, opts: { type?: string; includeShared?: boolean; ids?: number[] } = {}): Promise<Credential[]> {
+    if (opts.ids) {
+      // A folder holds this project's credentials only: the shared list is not read.
+      return byIdChunks(opts.ids, undefined, async (chunk) => {
+        const params = new URLSearchParams(CREDENTIAL_SECTIONS.map((s) => ["section", s]));
+        if (opts.type) params.append("type", opts.type);
+        params.set("offset", "0");
+        params.set("limit", String(chunk.length));
+        params.set("ids", chunk.join(","));
+        const page = await this.get<{ items?: Credential[] }>(`/api/v2/configurations/configurations/${projectId}?${params}`);
+        const wanted = new Set(chunk);
+        return (page.items ?? []).filter((c) => wanted.has(c.id));
+      });
+    }
     type Page = { total?: number; items?: Credential[]; shared?: { total?: number; items?: Credential[] } };
     const PAGE = 100;
     const page = (own: number, shared?: number) => {
@@ -729,15 +772,25 @@ export class EliteaClient {
    * Toolkits of the project (agents linked as tools are not toolkits and are left out), newest
    * first. Every page is read; `types` and `mcp` filter on the server.
    */
-  async listToolkits(projectId: number, opts: { query?: string; types?: string[]; mcp?: boolean } = {}): Promise<Toolkit[]> {
+  async listToolkits(projectId: number, opts: { query?: string; types?: string[]; mcp?: boolean; ids?: number[] } = {}): Promise<Toolkit[]> {
     const PAGE = 100;
+    const params = (limit: number, offset: number) => {
+      const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      if (opts.query) p.set("query", opts.query);
+      for (const t of opts.types ?? []) p.append("toolkit_type", t);
+      if (opts.mcp) p.set("mcp", "true");
+      return p;
+    };
+    if (opts.ids) {
+      return byIdChunks(opts.ids, undefined, async (chunk) => {
+        const p = params(chunk.length, 0);
+        p.set("ids", chunk.join(","));
+        return (await this.get<{ rows: Toolkit[] }>(`/api/v2/elitea_core/tools/prompt_lib/${projectId}?${p}`)).rows;
+      });
+    }
     const rows: Toolkit[] = [];
     for (;;) {
-      const params = new URLSearchParams({ limit: String(PAGE), offset: String(rows.length) });
-      if (opts.query) params.set("query", opts.query);
-      for (const t of opts.types ?? []) params.append("toolkit_type", t);
-      if (opts.mcp) params.set("mcp", "true");
-      const page = await this.get<{ total: number; rows: Toolkit[] }>(`/api/v2/elitea_core/tools/prompt_lib/${projectId}?${params}`);
+      const page = await this.get<{ total: number; rows: Toolkit[] }>(`/api/v2/elitea_core/tools/prompt_lib/${projectId}?${params(PAGE, rows.length)}`);
       rows.push(...page.rows);
       if (page.rows.length === 0 || rows.length >= page.total) return rows;
     }
@@ -1080,19 +1133,30 @@ export class EliteaClient {
    */
   async listSkills(
     projectId: number,
-    opts: { query?: string; tagIds?: number[]; statuses?: string[]; authorId?: number; maxTotal?: number; pageSize?: number } = {},
+    opts: { query?: string; tagIds?: number[]; statuses?: string[]; authorId?: number; maxTotal?: number; pageSize?: number; ids?: number[] } = {},
   ): Promise<EliteaSkill[]> {
     const pageSize = opts.pageSize ?? 100;
     const max = opts.maxTotal ?? Infinity;
-    const skills: EliteaSkill[] = [];
-    for (;;) {
-      const limit = Math.min(pageSize, max - skills.length);
-      if (limit <= 0) return skills;
-      const params = new URLSearchParams({ limit: String(limit), offset: String(skills.length) });
+    const paramsFor = (limit: number, offset: number) => {
+      const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (opts.query) params.set("query", opts.query);
       if (opts.tagIds?.length) params.set("tags", opts.tagIds.join(","));
       if (opts.statuses?.length) params.set("statuses", opts.statuses.join(","));
       if (opts.authorId !== undefined) params.set("author_id", String(opts.authorId));
+      return params;
+    };
+    if (opts.ids) {
+      return byIdChunks(opts.ids, opts.maxTotal, async (chunk) => {
+        const params = paramsFor(chunk.length, 0);
+        params.set("ids", chunk.join(","));
+        return (await this.get<{ rows: EliteaSkill[] }>(`/api/v2/elitea_core/skills/prompt_lib/${projectId}?${params}`)).rows;
+      });
+    }
+    const skills: EliteaSkill[] = [];
+    for (;;) {
+      const limit = Math.min(pageSize, max - skills.length);
+      if (limit <= 0) return skills;
+      const params = paramsFor(limit, skills.length);
       const page = await this.get<{ total: number; rows: EliteaSkill[] }>(`/api/v2/elitea_core/skills/prompt_lib/${projectId}?${params}`);
       skills.push(...page.rows);
       if (page.rows.length === 0 || skills.length >= page.total) return skills;
@@ -1169,6 +1233,61 @@ export class EliteaClient {
       return (text ? JSON.parse(text) : {}) as SkillRunResponse;
     } finally {
       void (dispatcher as { close?: () => Promise<void> } | undefined)?.close?.().catch(() => undefined);
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Folders (#7997): the social plugin's entity folders, shared across the project
+  // -------------------------------------------------------------------------------------------
+
+  /** Folders of one type, by name; the caller's no-access folders are left out. No paging. */
+  async listFolders(projectId: number, entityType: ApiFolderType, opts: { query?: string; includeCounts?: boolean } = {}): Promise<Folder[]> {
+    const res = await this.request<{ folders?: Folder[] }>("GET", `/api/v2/social/folders/prompt_lib/${projectId}`, {
+      query: { entity_type: entityType, query: opts.query || undefined, include_counts: opts.includeCounts ? "true" : undefined },
+    });
+    return res.folders ?? [];
+  }
+
+  /** One folder with its `access_level`; not found or no access → 404. No item count. */
+  getFolder(projectId: number, folderId: number): Promise<Folder> {
+    return this.get<Folder>(`/api/v2/social/folder/prompt_lib/${projectId}/${folderId}`);
+  }
+
+  createFolder(projectId: number, entityType: ApiFolderType, name: string): Promise<Folder> {
+    return this.request<Folder>("POST", `/api/v2/social/folders/prompt_lib/${projectId}`, { body: { name, entity_type: entityType } });
+  }
+
+  /** Only `name` is sent: `meta` would replace the folder's meta whole and drop its pin. */
+  renameFolder(projectId: number, folderId: number, name: string): Promise<Folder> {
+    return this.request<Folder>("PUT", `/api/v2/social/folder/prompt_lib/${projectId}/${folderId}`, { body: { name } });
+  }
+
+  pinFolder(projectId: number, folderId: number, pinned: boolean): Promise<Folder> {
+    return this.request<Folder>("PATCH", `/api/v2/social/folder/prompt_lib/${projectId}/${folderId}`, { body: { is_pinned: pinned } });
+  }
+
+  /** 204; the items stay, in no folder. */
+  async deleteFolder(projectId: number, folderId: number): Promise<void> {
+    await this.request("DELETE", `/api/v2/social/folder/prompt_lib/${projectId}/${folderId}`);
+  }
+
+  /** One item into a folder (leaving its old one), or out of its folder with `folderId` null. */
+  async moveToFolder(projectId: number, entityType: ApiFolderType, entityId: number, folderId: number | null): Promise<void> {
+    await this.request("PUT", `/api/v2/social/move_to_folder/prompt_lib/${projectId}`, {
+      body: { entity_type: entityType, entity_id: entityId, folder_id: folderId },
+    });
+  }
+
+  /** A folder's items, every page (100 per request), by name. `limit` reads just the first page. */
+  async listFolderItems(projectId: number, folderId: number, opts: { limit?: number } = {}): Promise<{ total: number; items: FolderItem[] }> {
+    const items: FolderItem[] = [];
+    for (;;) {
+      const limit = opts.limit ?? 100;
+      const page = await this.request<{ total: number; items: FolderItem[] }>("GET", `/api/v2/social/folder_items/prompt_lib/${projectId}/${folderId}`, {
+        query: { sort_by: "name", limit: String(limit), offset: String(items.length) },
+      });
+      items.push(...page.items);
+      if (opts.limit !== undefined || page.items.length === 0 || items.length >= page.total) return { total: page.total, items };
     }
   }
 

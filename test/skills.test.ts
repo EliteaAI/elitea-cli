@@ -274,6 +274,8 @@ function serve() {
       }
       return json(w.run.body, w.run.status);
     }
+    // #7997: the folder service answers (no folders) so the FOLDER column is empty, not "?".
+    if (path.startsWith("/api/v2/social/folders/")) return Response.json({ total: 0, folders: [] });
     return new Response("unexpected", { status: 500 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -335,7 +337,7 @@ afterEach(async () => {
 describe("skills list (AC-1, AC-2, AC-2a)", () => {
   it("lists newest first with ID NAME PUBLISHED TAGS DESCRIPTION, all pages", async () => {
     await listSkillsCommand({});
-    expect(logs[0]).toMatch(/^ID\s+NAME\s+PUBLISHED\s+TAGS\s+DESCRIPTION$/);
+    expect(logs[0]).toMatch(/^ID\s+NAME\s+PUBLISHED\s+TAGS\s+DESCRIPTION\s+FOLDER$/);
     expect(logs.slice(1).map((l) => l.split(/\s+/)[1])).toEqual(["triage", "code-style", "release-notes"]);
     expect(logs[3]).toMatch(/release-notes\s+yes\s+release\s+Writes release notes from a diff/);
     expect(logs[2]).toMatch(/code-style\s+no\s+Checks style/);

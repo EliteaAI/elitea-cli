@@ -24,7 +24,9 @@ import { CliError, EXIT, needsTerminal, notFoundError, usageError } from "../err
 import { claimStdin, confirmDestructive, readStdin } from "../interaction.js";
 import { type OutputFormat, parseFormat, printData, printQuiet, render } from "../output.js";
 import { isInteractive } from "../session.js";
+import { FOLDERS_DOWN } from "../foldersCore.js";
 import { projectSession } from "./common.js";
+import { folderColumn, idsOf, inFolder, keepRows } from "./folders.js";
 
 export interface CredentialOptions {
   type?: string;
@@ -151,16 +153,23 @@ export async function typesCommand(opts: CredentialOptions): Promise<void> {
 }
 
 /** `credentials list [--type]` (AC-2): no connection check is run; STATUS is the stored one. */
-export async function listCommand(opts: CredentialOptions): Promise<void> {
+export async function listCommand(opts: CredentialOptions & { inFolder?: string }): Promise<void> {
   const format = parseFormat(opts, true);
   const s = await session(opts);
-  const rows = await visible(s, opts.type);
+  // #7997 AC-6: a folder holds this project's credentials; `none` keeps the shared ones too.
+  const filter = await inFolder(s.client, s.projectId, ["credential"], opts.inFolder);
+  const [listed, column] = await Promise.all([
+    filter && !filter.none ? s.client.listCredentials(s.projectId, { type: opts.type, ids: idsOf(filter) }) : visible(s, opts.type),
+    format === "text" ? folderColumn(s.client, s.projectId, "credential") : Promise.resolve(undefined),
+  ]);
+  const rows = keepRows(listed, filter);
   const user = await s.client.getUser().catch(() => undefined);
   const personal = user?.personal_project_id;
   if (format !== "text") {
     printData(format, rows.map((c) => ({ ...maskCredential(c, secretsOf(typeOf(s, c.type), c.data)), scope: scopeOf(c, s.projectId, personal), status: statusOf(c) })));
     return;
   }
+  if (column?.down && rows.length) console.error(FOLDERS_DOWN);
   render(
     rows,
     [
@@ -169,7 +178,9 @@ export async function listCommand(opts: CredentialOptions): Promise<void> {
       { header: "TYPE", value: (c) => c.type },
       { header: "SCOPE", value: (c) => scopeOf(c, s.projectId, personal) },
       { header: "STATUS", value: (c) => statusOf(c) },
-      { header: "NAME", value: (c) => c.label ?? "" },
+      { header: "NAME", value: (c) => c.label ?? "", flex: true },
+      // A shared credential lives in another project: it is in none of this project's folders.
+      { header: "FOLDER", value: (c) => (c.project_id === s.projectId ? (column?.cell(c) ?? "") : "") },
     ],
     format,
     "credentials",

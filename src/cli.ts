@@ -73,6 +73,19 @@ import {
 } from "./commands/chats.js";
 import { getCommand, versionsCommand } from "./commands/inspect.js";
 import {
+  IN_FOLDER_HELP,
+  createCommand as folderCreateCommand,
+  deleteCommand as folderDeleteCommand,
+  groupMoveCommand,
+  listCommand as folderListCommand,
+  moveCommand as folderMoveCommand,
+  pinCommand as folderPinCommand,
+  removeCommand as folderRemoveCommand,
+  renameCommand as folderRenameCommand,
+  showCommand as folderShowCommand,
+} from "./commands/folders.js";
+import { FOLDER_TYPES, type FolderType } from "./foldersCore.js";
+import {
   exportApplicationsCommand,
   exportToolkitsCommand,
   forkApplicationCommand,
@@ -300,6 +313,7 @@ function listOptions(cmd: Command, kind: ItemKind): Command {
     .option("--status <status>", `only items with a version in this status: ${STATUSES.join(", ")} (repeatable)`, collect)
     .option("--mine", "only items you authored")
     .option("--limit <n>", "show at most n items")
+    .option("--in-folder <folder>", IN_FOLDER_HELP)
     .option("-p, --project <id|name>", PROJECT_HELP)
     .option("-o, --output <format>", OUTPUT_HELP)
     .option("--json", "same as -o json");
@@ -656,6 +670,7 @@ function skillListOptions(cmd: Command): Command {
     .option("--status <status>", `only skills with a version in this status: ${SKILL_STATUSES.join(", ")} (repeatable)`, collect)
     .option("--mine", "only skills where you authored a version")
     .option("--limit <n>", "show at most n skills")
+    .option("--in-folder <folder>", IN_FOLDER_HELP)
     .option("-o, --output <format>", OUTPUT_HELP)
     .option("--json", "same as -o json");
 }
@@ -675,7 +690,7 @@ const skills = skillListOptions(
   });
 
 skillListOptions(skills.command("list").description("List the project's skills, newest first"))
-  .addHelpText("after", "\nColumns: ID NAME PUBLISHED TAGS DESCRIPTION.\n\nExamples:\n  elitea-cli skills list --mine\n  elitea-cli skills list --tag release --status published -o json")
+  .addHelpText("after", "\nColumns: ID NAME PUBLISHED TAGS DESCRIPTION FOLDER (the EliteA folder; ? when folder names can't be read).\n\nExamples:\n  elitea-cli skills list --mine\n  elitea-cli skills list --tag release --status published -o json\n  elitea-cli skills list --in-folder \"Release tools\"")
   .action(listSkillsCommand);
 
 skillCommon(skills.command("get").argument("[skill]", "skill id or name (interactive picker when omitted)").description("Show a skill and one of its versions"))
@@ -724,7 +739,7 @@ Exit codes: 0 finished, 1 the run failed, 2 bad usage, 3 not logged in, 4 forbid
 skillCommon(
   skills
     .command("create")
-    .argument("[folder]", "a folder with SKILL.md (frontmatter name, description) and the skill's files")
+    .argument("[folder]", "a folder with SKILL.md (frontmatter name, description) and the skill's files (a folder on your disk, not an EliteA folder)")
     .description("Create a skill from a folder with SKILL.md and its files, or from a JSON or YAML file"),
 )
   .option("-f, --file <path>", "the skill: {name, description, instructions, tags?, run_settings?} or EliteA's {name, description, versions}; - reads stdin")
@@ -815,7 +830,7 @@ skillCommon(
   skills
     .command("pull")
     .argument("<skill>", "skill id or name")
-    .argument("<folder>", "folder to write SKILL.md and the files to")
+    .argument("<folder>", "folder to write SKILL.md and the files to (a folder on your disk, not an EliteA folder)")
     .description("Write a skill version to a folder: SKILL.md and every file, byte for byte"),
 )
   .option("--skill-version <name|id>", SKILL_VERSION_HELP)
@@ -828,7 +843,7 @@ skillCommon(
   skills
     .command("push")
     .argument("<skill>", "skill id or name")
-    .argument("<folder>", "folder with SKILL.md and the files")
+    .argument("<folder>", "folder with SKILL.md and the files (a folder on your disk, not an EliteA folder)")
     .description("Upload a folder's changes to a draft skill version: new and changed files, instructions, description"),
 )
   .option("--skill-version <name|id>", "version to change (default: the default version)")
@@ -977,6 +992,7 @@ credentialCommon(credentials.command("types").description("List credential types
 
 credentialCommon(credentials.command("list").description("List credentials of the project and those shared with it (no connection check)"))
   .option("--type <type>", "only credentials of this type")
+  .option("--in-folder <folder>", IN_FOLDER_HELP)
   .option("-o, --output <format>", OUTPUT_HELP)
   .option("--json", "same as -o json")
   .addHelpText("after", "\nExample:\n  elitea-cli credentials list --type github -o json")
@@ -1060,6 +1076,7 @@ toolkitCommon(toolkits.command("list").description("List the project's toolkits,
   .option("--type <type>", "only toolkits of this type (repeatable)", collect)
   .option("-s, --search <text>", "only toolkits whose name or description matches")
   .option("--mcp", "MCP toolkits instead")
+  .option("--in-folder <folder>", `${IN_FOLDER_HELP} (an MCP folder with --mcp)`)
   .option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: the toolkits with secrets as ****`)
   .option("--json", "same as -o json")
   .addHelpText("after", "\nExamples:\n  elitea-cli toolkits list --type jira\n  elitea-cli toolkits list -s release -o json")
@@ -1166,6 +1183,114 @@ toolkitCommon(toolkits.command("fork").argument("<toolkit...>", "toolkit ids or 
     `\nA toolkit forked before is reported as already in the target. A toolkit whose credential the target\nlacks is created and needs configuration.\n\nExample:\n  elitea-cli toolkits fork "Jira EL" --to-project "Team QA"\n${TRANSFER_EXIT_HELP}`,
   )
   .action(forkToolkitsCommand);
+
+// #7997: EliteA folders (the menus' folder panel), not folders on disk.
+const FOLDERS_INTRO = "EliteA folders that group items in the Agents, Pipelines, Skills, Toolkits, MCPs and Credentials menus. Not folders on your disk.";
+const FOLDER_ARG = "folder id, or its name with --type (exact, any case)";
+const TYPE_HELP = `${FOLDER_TYPES.join(", ")} (credential folders hold credentials)`;
+const folderCommon = (cmd: Command) =>
+  cmd.addOption(envOption()).option("-p, --project <id|name>", PROJECT_HELP).option("-o, --output <format>", OUTPUT_HELP).option("--json", "same as -o json");
+
+const folders = program
+  .command("folders")
+  .description("List, show, create, rename, pin, delete EliteA folders and move items in and out")
+  .addHelpText("before", `${FOLDERS_INTRO}\n`)
+  .addHelpText(
+    "after",
+    `
+Folders are shared with the whole project, and so is a pin: a pinned folder is on top for everyone.
+An item is in at most one folder, of its own type. Deleting a folder or taking an item out of it
+never deletes an item. Viewers can list and show; editors and admins change folders. In a team
+project an admin can make a folder read-only or hidden for you (ACCESS read-only; hidden ones are
+not listed).
+
+Examples:
+  elitea-cli folders create "Release tools" --type skill
+  elitea-cli folders move release-notes changelog --to "Release tools" --type skill
+  elitea-cli folders pin "Release tools" --type skill
+  elitea-cli skills list --in-folder "Release tools"
+  elitea-cli folders delete "Release tools" --type skill --yes`,
+  )
+  .addOption(envOption())
+  .enablePositionalOptions();
+
+folderCommon(folders.command("list").description("List folders, pinned first, then by name"))
+  .option("--type <type>", `only this type: ${TYPE_HELP} (default: all six, TYPE first)`)
+  .option("-s, --search <text>", "only folders whose name contains this text")
+  .addHelpText("after", "\nColumns: ID NAME ITEMS PINNED ACCESS (full or read-only). JSON: the platform's folders plus type.\n\nExamples:\n  elitea-cli folders list --type agent\n  elitea-cli folders list -o json")
+  .action(async (opts) => {
+    process.exitCode = await folderListCommand(opts);
+  });
+
+folderCommon(folders.command("show").argument("<folder>", FOLDER_ARG).description("Show a folder and every item in it"))
+  .option("--type <type>", TYPE_HELP)
+  .addHelpText("after", "\nJSON: {folder, items: [{id, name}]}; an item the list doesn't return (hidden, just deleted) shows as (not available).\n\nExample:\n  elitea-cli folders show \"Release tools\" --type skill")
+  .action(folderShowCommand);
+
+folderCommon(folders.command("create").argument("<name>", "1–128 characters, unique (any case) among folders of the type").description("Create a folder"))
+  .requiredOption("--type <type>", TYPE_HELP)
+  .addHelpText("after", '\nExamples:\n  elitea-cli folders create "Release tools" --type skill\n  id=$(elitea-cli folders create "CI" --type pipeline -q)')
+  .action(folderCreateCommand);
+
+folderCommon(folders.command("rename").argument("<folder>", FOLDER_ARG).argument("<new-name>", "1–128 characters").description("Rename a folder (its pin and items stay)"))
+  .option("--type <type>", TYPE_HELP)
+  .addHelpText("after", '\nExample:\n  elitea-cli folders rename "Release tools" "Release" --type skill')
+  .action(folderRenameCommand);
+
+for (const pinned of [true, false]) {
+  folderCommon(
+    folders
+      .command(pinned ? "pin" : "unpin")
+      .argument("<folder>", FOLDER_ARG)
+      .description(pinned ? "Pin a folder on top of its menu, for everyone in the project" : "Unpin a folder, for everyone in the project"),
+  )
+    .option("--type <type>", TYPE_HELP)
+    .action((query: string, opts) => folderPinCommand(query, pinned, opts));
+}
+
+folderCommon(folders.command("delete").argument("<folder>", FOLDER_ARG).description("Delete a folder; its items are not deleted, they go back to the list"))
+  .option("--type <type>", TYPE_HELP)
+  .option("-y, --yes", "don't ask for confirmation")
+  .addHelpText("after", '\nExample:\n  elitea-cli folders delete "Release tools" --type skill --yes')
+  .action(folderDeleteCommand);
+
+const MOVE_EXIT_HELP = `
+Several items: each is moved on its own; a failure doesn't stop the rest. Exit codes: 0 all moved,
+4 every failure read-only/forbidden, 5 every failure not found, 6 other failures, 2 bad usage.`;
+
+folderCommon(folders.command("move").argument("<item...>", "item ids or names").description("Move items into a folder (out of their old one)"))
+  .option("--to <folder>", FOLDER_ARG)
+  .option("--type <type>", `the items' type: ${TYPE_HELP} (default: the folder's, when --to is an id)`)
+  .addHelpText("after", `\nExample:\n  elitea-cli folders move release-notes changelog --to "Release tools" --type skill\n${MOVE_EXIT_HELP}`)
+  .action(async (items: string[], opts) => {
+    process.exitCode = await folderMoveCommand(items, opts);
+  });
+
+folderCommon(folders.command("remove").argument("<item...>", "item ids or names").description("Take items out of their folder (the items stay)"))
+  .requiredOption("--type <type>", TYPE_HELP)
+  .addHelpText("after", `\nExample:\n  elitea-cli folders remove release-notes --type skill\n${MOVE_EXIT_HELP.replaceAll("moved", "removed")}`)
+  .action(async (items: string[], opts) => {
+    process.exitCode = await folderRemoveCommand(items, opts);
+  });
+
+/** `<group> move <item>… --to-folder <f> | --no-folder` (#7997 AC-16…AC-16b). */
+function groupMove(parent: Command, type: FolderType, arg: string): Command {
+  const cmd = folderCommon(parent.command("move").argument(`<${arg}...>`, `${arg} ids or names`).description(`Move ${type === "toolkit" ? "toolkits (MCPs with --mcp)" : `${type}s`} into an EliteA folder, or out of theirs`))
+    .option("--to-folder <folder>", `a ${type} folder: ${FOLDER_ARG.replace(" with --type", "")}`)
+    .option("--no-folder", "take them out of their folder (the items stay)");
+  if (type === "toolkit") cmd.option("--mcp", "the items are MCPs (MCP folders)");
+  return cmd
+    .addHelpText("after", `\nExamples:\n  elitea-cli ${parent.name()} move <${arg}> --to-folder "<folder>"\n  elitea-cli ${parent.name()} move <${arg}> --no-folder\n${MOVE_EXIT_HELP}`)
+    .action(async (items: string[], opts) => {
+      process.exitCode = await groupMoveCommand(type, items, opts);
+    });
+}
+
+groupMove(agents, "agent", "agent");
+groupMove(pipelines, "pipeline", "pipeline");
+groupMove(skills, "skill", "skill");
+groupMove(toolkits, "toolkit", "toolkit");
+groupMove(credentials, "credential", "credential");
 
 // #7979: toolkit indexes. A run is the index_data tool started on EliteA; --wait polls the index.
 const indexes = program

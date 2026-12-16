@@ -32,7 +32,9 @@ import {
   tagNames,
   versionView,
 } from "../skillsCore.js";
+import { FOLDERS_DOWN } from "../foldersCore.js";
 import { parseLimit } from "./agents.js";
+import { folderColumn, idsOf, inFolder, keepRows } from "./folders.js";
 import { projectSession, withSpinner } from "./common.js";
 import { parseTimeout, readInput } from "./run.js";
 
@@ -49,6 +51,7 @@ export interface SkillOptions {
   status?: string[];
   mine?: boolean;
   limit?: string;
+  inFolder?: string;
   skillVersion?: string;
   file?: string;
   model?: string;
@@ -180,24 +183,33 @@ async function skillTagIds(client: EliteaClient, projectId: number, names: strin
 
 const oneLine = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
-const LIST_COLUMNS: Column<EliteaSkill>[] = [
+/** ID NAME PUBLISHED TAGS DESCRIPTION, then FOLDER (#7997 AC-5): DESCRIPTION is the one cut to fit. */
+const listColumns = (folder: (row: unknown) => string): Column<EliteaSkill>[] => [
   { header: "ID", value: (s) => s.id },
   { header: "NAME", value: (s) => s.name },
   { header: "PUBLISHED", value: (s) => (s.has_published_version ? "yes" : "no") },
   { header: "TAGS", value: (s) => tagNames(s.tags).map((t) => t.name).join(",") },
-  { header: "DESCRIPTION", value: (s) => oneLine(s.description) },
+  { header: "DESCRIPTION", value: (s) => oneLine(s.description), flex: true },
+  { header: "FOLDER", value: folder },
 ];
 
-/** `skills` / `skills list` (AC-1, AC-2, AC-2a). */
+/** `skills` / `skills list` (AC-1, AC-2, AC-2a; #7997 AC-5, AC-6). */
 export async function listSkillsCommand(opts: SkillOptions): Promise<void> {
   const format = parseFormat(opts, true);
   const statuses = parseSkillStatuses(opts.status);
   const maxTotal = parseLimit(opts.limit);
   const { client, projectId } = await projectSession(opts.project);
+  const filter = await inFolder(client, projectId, ["skill"], opts.inFolder);
   const tagIds = await skillTagIds(client, projectId, opts.tag);
   const authorId = opts.mine ? (await client.getUser()).id : undefined;
-  const skills = await client.listSkills(projectId, { query: opts.search, tagIds, statuses, authorId, maxTotal });
-  render(skills, LIST_COLUMNS, format, "skills");
+  const [listed, column] = await Promise.all([
+    client.listSkills(projectId, { query: opts.search, tagIds, statuses, authorId, maxTotal: filter?.none ? undefined : maxTotal, ids: idsOf(filter) }),
+    format === "text" ? folderColumn(client, projectId, "skill") : Promise.resolve(undefined),
+  ]);
+  const kept = keepRows(listed, filter);
+  const skills = filter?.none && maxTotal !== undefined ? kept.slice(0, maxTotal) : kept;
+  if (column?.down && skills.length) console.error(FOLDERS_DOWN);
+  render(skills, listColumns(column?.cell ?? (() => "")), format, "skills");
 }
 
 const listOrNone = (items: string[]) => (items.length ? items.join(", ") : "(none)");

@@ -50,18 +50,41 @@ export function printQuiet(id: string | number | undefined): boolean {
   return true;
 }
 
-/** Fixed-width table; the last column is cut to fit `columns`. */
-export function formatTable(header: string[], rows: string[][], columns = 120): string[] {
+const cut = (s: string, room: number) => (s.length > room ? `${s.slice(0, room - 1)}…` : s);
+
+/**
+ * Fixed-width table; the last column is cut to fit `columns`. `flex` names a column before the
+ * last that is cut instead (DESCRIPTION before FOLDER, #7997 AC-24): the last one keeps its width
+ * and is cut only when the line is still too long.
+ */
+export function formatTable(header: string[], rows: string[][], columns = 120, flex = header.length - 1): string[] {
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
-  const lead = (cells: string[]) => cells.slice(0, -1).map((c, i) => c.padEnd(widths[i]!)).join("  ") + "  ";
-  const room = Math.max(columns - lead(header).length, 10);
-  const fit = (s: string) => (s.length > room ? `${s.slice(0, room - 1)}…` : s);
-  return [header, ...rows].map((cells) => (lead(cells) + fit(cells[cells.length - 1] ?? "")).trimEnd());
+  if (flex >= header.length - 1) {
+    const lead = (cells: string[]) => cells.slice(0, -1).map((c, i) => c.padEnd(widths[i]!)).join("  ") + "  ";
+    const room = Math.max(columns - lead(header).length, 10);
+    return [header, ...rows].map((cells) => (lead(cells) + cut(cells[cells.length - 1] ?? "", room)).trimEnd());
+  }
+  const others = widths.reduce((sum, w, i) => (i === flex ? sum : sum + w + 2), 0);
+  widths[flex] = Math.max(Math.min(widths[flex]!, columns - others), Math.min(widths[flex]!, 10), header[flex]!.length);
+  const line = (cells: string[]) => {
+    const text = header
+      .map((_, i) => {
+        const cell = cells[i] ?? "";
+        const fitted = i === flex ? cut(cell, widths[i]!) : cell;
+        return i === header.length - 1 ? fitted : fitted.padEnd(widths[i]!);
+      })
+      .join("  ")
+      .trimEnd();
+    return text.length > columns ? cut(text, Math.max(columns, 10)) : text;
+  };
+  return [header, ...rows].map(line);
 }
 
 export interface Column<T> {
   header: string;
   value: (row: T) => string | number | null | undefined;
+  /** The column cut to fit the terminal (default: the last one). */
+  flex?: boolean;
 }
 
 /**
@@ -78,5 +101,6 @@ export function render<T>(rows: T[], columns: Column<T>[], format: OutputFormat,
     return;
   }
   const cells = rows.map((r) => columns.map((c) => String(c.value(r) ?? "").replace(/\s+/g, " ").trim()));
-  for (const line of formatTable(columns.map((c) => c.header), cells, process.stdout.columns)) console.log(line);
+  const flex = columns.findIndex((c) => c.flex);
+  for (const line of formatTable(columns.map((c) => c.header), cells, process.stdout.columns, flex < 0 ? undefined : flex)) console.log(line);
 }

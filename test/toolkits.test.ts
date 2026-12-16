@@ -255,6 +255,8 @@ function serve() {
       }
       return json(out);
     }
+    // #7997: the folder service answers (no folders) so the FOLDER column is empty, not "?".
+    if (path.startsWith("/api/v2/social/folders/")) return Response.json({ total: 0, folders: [] });
     return new Response("unexpected", { status: 500 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -374,7 +376,7 @@ describe("types (AC-1, AC-2)", () => {
 describe("list (AC-3)", () => {
   it("shows ID, NAME, TYPE, CREDENTIAL; personal credentials are marked", async () => {
     await listCommand({});
-    expect(logs[0]).toMatch(/^ID\s+NAME\s+TYPE\s+CREDENTIAL$/);
+    expect(logs[0]).toMatch(/^ID\s+NAME\s+TYPE\s+CREDENTIAL\s+FOLDER$/);
     expect(logs[1]).toMatch(/^1\s+Jira EL\s+jira\s+jira_el$/);
     expect(logs.find((l) => l.startsWith("4 "))).toMatch(/jira_staging \(personal\)$/);
   });
@@ -409,6 +411,8 @@ describe("list (AC-3)", () => {
       selected_tools: ["search_using_jql", "create_issue"],
       mcp: false,
       created_at: "2026-11-01T10:00:00",
+      folder_id: null,
+      folder_name: null,
     });
   });
 });

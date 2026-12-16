@@ -49,7 +49,9 @@ import {
   updateBody,
 } from "../toolkitsCore.js";
 import { isSecretKey } from "../redact.js";
+import { FOLDERS_DOWN } from "../foldersCore.js";
 import { projectSession, withSpinner } from "./common.js";
+import { folderColumn, idsOf, inFolder, keepRows } from "./folders.js";
 import { collectSecrets, readSource, readableValidation } from "./credentials.js";
 
 export interface ToolkitOptions {
@@ -57,6 +59,7 @@ export interface ToolkitOptions {
   search?: string;
   mcp?: boolean;
   all?: boolean;
+  inFolder?: string;
   file?: string;
   secret?: string[];
   secretEnv?: string[];
@@ -246,7 +249,13 @@ export async function typesCommand(type: string | undefined, opts: ToolkitOption
 export async function listCommand(opts: ToolkitOptions): Promise<void> {
   const format = parseFormat(opts, true);
   const s = await session(opts);
-  const rows = await s.client.listToolkits(s.projectId, { query: opts.search, types: opts.type, mcp: opts.mcp });
+  const folderType = opts.mcp ? "mcp" : "toolkit";
+  const filter = await inFolder(s.client, s.projectId, [folderType], opts.inFolder);
+  const [listed, column] = await Promise.all([
+    s.client.listToolkits(s.projectId, { query: opts.search, types: opts.type, mcp: opts.mcp, ids: idsOf(filter) }),
+    format === "text" ? folderColumn(s.client, s.projectId, folderType) : Promise.resolve(undefined),
+  ]);
+  const rows = keepRows(listed, filter);
   if (format !== "text") {
     // The list stays small: the settings and the tools are in `toolkits get` (AC-3, AC-4).
     printData(
@@ -260,17 +269,22 @@ export async function listCommand(opts: ToolkitOptions): Promise<void> {
         selected_tools: selectedNames(t.settings),
         mcp: isMcpType(t.type) || t.meta?.mcp === true,
         created_at: t.created_at ?? null,
+        // #7997 AC-5: the platform sends them only for items in a folder.
+        folder_id: (t.folder_id as number | undefined) ?? null,
+        folder_name: (t.folder_name as string | undefined) ?? null,
       })),
     );
     return;
   }
+  if (column?.down && rows.length) console.error(FOLDERS_DOWN);
   render(
     rows,
     [
       { header: "ID", value: (t) => t.id },
       { header: "NAME", value: (t) => toolkitName(t) },
       { header: "TYPE", value: (t) => t.type },
-      { header: "CREDENTIAL", value: (t) => credentialLabel(t.settings) },
+      { header: "CREDENTIAL", value: (t) => credentialLabel(t.settings), flex: true },
+      { header: "FOLDER", value: column?.cell ?? (() => "") },
     ],
     format,
     "toolkits",
