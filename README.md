@@ -91,6 +91,9 @@ tested with 1.0.125).
 | `elitea-cli agents\|pipelines\|toolkits import <file>` | Create items from an export file (.json, .md or .zip); `--dry-run` previews |
 | `elitea-cli agents\|pipelines\|toolkits\|skills fork <name> --to-project <p>` | Copy an item into another project |
 | `elitea-cli chats export\|import` | Save a chat to an encrypted file, or create a chat from one |
+| `elitea-cli folders list\|show [--type t]` | EliteA folders of the Agents, Pipelines, Skills, Toolkits, MCPs and Credentials menus, and their items ([Folders](#folders)) |
+| `elitea-cli folders create\|rename\|pin\|unpin\|delete` | Create, rename, pin (for the whole project) or delete a folder; items are never deleted |
+| `elitea-cli folders move\|remove <item>… --type t` | Move items into a folder, or out of theirs (also `agents\|pipelines\|skills\|toolkits\|credentials move`) |
 | `elitea-cli launch claude\|codex` | Start Claude Code or Codex with EliteA as the model provider (`--check`: test the setup) |
 | `elitea-cli api <METHOD> <path>` | Call any EliteA API endpoint with the stored token |
 | `elitea-cli config list\|get\|set\|unset` | Show and change CLI settings (output, color, timeout) |
@@ -198,7 +201,7 @@ elitea-cli models --json
 ### `agents` / `agents list`: list
 
 Lists agents and pipelines in the project, newest first. All pages are fetched.
-Columns: `ID NAME TYPE STATUS DESCRIPTION`.
+Columns: `ID NAME TYPE STATUS DESCRIPTION FOLDER` (`FOLDER`: the item's [EliteA folder](#folders)).
 
 ```sh
 elitea-cli agents                                      # everything
@@ -218,6 +221,7 @@ elitea-cli agents list --mine --limit 5 -o json
 | `--status <status>` | Only items with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`. Repeatable |
 | `--mine` | Only items you authored |
 | `--limit <n>` | Show at most n items |
+| `--in-folder <folder>` | Only items in this [EliteA folder](#folders) (name or id); `none` = items in no folder |
 | `-p`, `-o`, `--json` | See [shared options](#options-shared-by-most-commands) |
 
 ### `agents get <agent>`: show configuration
@@ -309,8 +313,8 @@ elitea-cli pipelines list
 elitea-cli pipelines list -s release --status published -o json
 ```
 
-Options: `-s`, `--tag`, `--status`, `--mine`, `--limit`, `-p`, `-o`, the same as in
-[`agents list`](#agents--agents-list-list).
+Options: `-s`, `--tag`, `--status`, `--mine`, `--limit`, `--in-folder`, `-p`, `-o`, the same as in
+[`agents list`](#agents--agents-list-list) (`--in-folder` takes a pipeline folder).
 
 ### `pipelines get <pipeline>`
 
@@ -492,8 +496,8 @@ elitea-cli skills run release-notes -f diff.txt --model gpt-5-mini
 
 ### `skills` / `skills list`
 
-Lists the project's skills, newest first, all pages. Columns: `ID NAME PUBLISHED TAGS DESCRIPTION`
-(`PUBLISHED` = yes when a version is published). None → `No skills found` on stderr, `[]` in JSON.
+Lists the project's skills, newest first, all pages. Columns: `ID NAME PUBLISHED TAGS DESCRIPTION
+FOLDER` (`PUBLISHED` = yes when a version is published; `FOLDER`: the [EliteA folder](#folders)). None → `No skills found` on stderr, `[]` in JSON.
 
 | Option | Meaning |
 |---|---|
@@ -502,6 +506,7 @@ Lists the project's skills, newest first, all pages. Columns: `ID NAME PUBLISHED
 | `--status <status>` | Only skills with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`, `embedded`. Repeatable |
 | `--mine` | Only skills where you authored a version |
 | `--limit <n>` | Show at most n skills |
+| `--in-folder <folder>` | Only skills in this [EliteA folder](#folders); `none` = in no folder |
 
 ### `skills get <skill>` / `skills versions <skill>`
 
@@ -577,7 +582,8 @@ token needs `run` for `skills run` and `build` for the commands that change some
 
 ### Skills as folders
 
-Keep a skill in your repo as a folder and sync it with EliteA:
+Keep a skill in your repo as a folder and sync it with EliteA. These are folders on your disk, not
+[EliteA folders](#folders):
 
 ```
 skills/release-notes/
@@ -657,7 +663,7 @@ and every `-o json|yaml` print secret fields as `****`, and `--debug` masks them
 ```sh
 elitea-cli credentials types                       # TYPE, TITLE, SECTION, FIELDS (* required, (secret))
 elitea-cli credentials types --type jira -o json   # the type's full schema
-elitea-cli credentials list [--type github]        # ID, TITLE, TYPE, SCOPE, STATUS
+elitea-cli credentials list [--type github]        # ID, TITLE, TYPE, SCOPE, STATUS, NAME, FOLDER (--in-folder <f>)
 elitea-cli credentials get "Jira EL"               # every field; secrets as ****
 ```
 
@@ -732,7 +738,7 @@ Secret settings are handled as for credentials: never shown (`****` in every out
 elitea-cli toolkits types                 # TYPE, TITLE, CREDENTIAL, TOOLS (--mcp: MCP types)
 elitea-cli toolkits types jira            # settings (* required, secret), the credential field, the tools
 elitea-cli toolkits types jira -o json    # {credential_field, settings, tools, schema}
-elitea-cli toolkits list [--type jira] [--search text] [--mcp]   # ID, NAME, TYPE, CREDENTIAL
+elitea-cli toolkits list [--type jira] [--search text] [--mcp]   # ID, NAME, TYPE, CREDENTIAL, FOLDER (--in-folder <f>)
 elitea-cli toolkits get "Jira EL"         # settings, credential, tools with SELECTED yes/no
 elitea-cli toolkits tools "Jira EL"       # NAME, DESCRIPTION, SELECTED
 ```
@@ -1135,6 +1141,74 @@ and skills into another project, and records where it came from: `agents get` on
 
 Claude Code, Codex and Copilot ask before every export, import or fork command (`--dry-run` and
 `--summary` too).
+
+## Folders
+
+EliteA folders group items in the **Agents, Pipelines, Skills, Toolkits, MCPs and Credentials**
+menus; the CLI shows and changes the same folders the menus' folder panel does. They are **not**
+folders on your disk: `skills create|pull|push <folder>` take a local directory
+([Skills as folders](#skills-as-folders)), and that is a different thing.
+
+```sh
+elitea-cli folders create "Release tools" --type skill
+# Created skill folder 'Release tools' (14)
+elitea-cli folders move release-notes changelog --to "Release tools" --type skill
+# Moved skill 'release-notes' to 'Release tools'
+# Moved skill 'changelog' to 'Release tools'
+# Moved 2 of 2
+elitea-cli folders pin "Release tools" --type skill
+elitea-cli skills list --in-folder "Release tools"
+# ID  NAME           PUBLISHED  TAGS     DESCRIPTION                       FOLDER
+# 41  release-notes  no         release  Writes release notes from a diff  Release tools
+elitea-cli folders delete "Release tools" --type skill --yes
+# Deleted folder 'Release tools'; its items stay in the Skills list
+```
+
+**Types**: `--type agent|pipeline|skill|toolkit|mcp|credential` (MCPs are toolkits listed with
+`toolkits list --mcp`; `credential` is EliteA's `configuration`). An item is in at most one folder,
+and only in a folder of its own type. There are no subfolders.
+
+**Naming a folder**: by its id, or by its name with `--type` (exact, any case; quote names with
+spaces). A number is tried as an id first, then as a name. Unknown → `No folder named '<n>'.
+Folders: …` or `No folder with id <n>`, exit 5; with `--type`, an id of another type → exit 6.
+Items are named as in their own commands (id, name, any case, a unique part).
+
+| Command | What it does |
+|---|---|
+| `folders list [--type t] [-s text]` | `ID NAME ITEMS PINNED ACCESS`, pinned first, then by name. Without `--type`: all six types, `TYPE` first (a type that can't be read is named on stderr, exit 1). `-o json`: the platform's folders plus `type` |
+| `folders show <folder> [--type t]` | The folder (type, pinned, access, item count) and every item: `ID NAME`. An item the list doesn't return (hidden, just deleted) shows `(not available)`. `-o json`: `{folder, items: [{id, name}]}` |
+| `folders create <name> --type t` | 1–128 characters after trimming, unique (any case) among folders of the type. `-q` prints the id |
+| `folders rename <folder> <new name>` | Keeps the pin and the items. A name another folder of the type has → exit 6 (checked first); the same name → `No changes` |
+| `folders pin\|unpin <folder>` | **The pin is shared**: the folder moves to the top for everyone in the project |
+| `folders delete <folder> [--yes]` | Asks `Delete folder '<n>'? Its <k> item(s) are not deleted; they go back to the <List> list.`; no terminal without `--yes` → exit 2. The items stay, in no folder |
+| `folders move <item>… --to <folder> --type t` | Into the folder; an item in another folder leaves it. Already there → said, not sent. `--type` may be left out when `--to` is an id |
+| `folders remove <item>… --type t` | Out of their folder; an item in no folder is said, not sent. Items are never deleted |
+| `agents\|pipelines\|skills\|toolkits\|credentials move <item>… --to-folder <f> \| --no-folder` | The same, for the command's type (`toolkits move --mcp` for MCPs) |
+
+The list commands (`agents`, `pipelines list`, `skills list`, `toolkits list [--mcp]`,
+`credentials list`) end with a `FOLDER` column and take `--in-folder <folder>` (that type's folder;
+`none` = items in no folder). The other filters still apply. `-o json` keeps the platform's
+`folder_id` and `folder_name`. When the folder names can't be read (the folder service is down),
+`FOLDER` shows `?` with "Folder names are not available right now" on stderr (exit 0), and
+`--in-folder` and `folders remove` stop with that text (exit 1).
+
+**Several items**: each item is moved on its own; a failure doesn't stop the rest. The command ends
+with `Moved <n> of <m>` (items already there are not counted) and one `Not moved: '<item>':
+<reason>` line per failure. Exit 0 when none failed, 4 when every failure is a read-only or
+forbidden refusal, 5 when every failure is "not found", else 6. An item of the list's other type
+stops the command first (exit 2): `'<item>' is a pipeline; use --type pipeline`, `… is an MCP; add
+--mcp`. `-o json`: one `{item, id, name, status, error?}` per item.
+
+**Roles and team-project rules**: viewers can list and show; editors and admins create, rename,
+pin, move and delete (a viewer gets the platform's 403 text, exit 4). In a team project an admin can
+set a folder rule for you in the UI ("Manage permissions"; not in the CLI): a **read-only** folder
+shows `ACCESS read-only`, and rename, pin, delete, or moving items into or out of it →
+`You have read-only access to this folder`, exit 4; a **no-access** folder and its items are not
+listed, and naming it is "not found" (exit 5).
+
+Export, import and fork don't carry folders: a copy starts in no folder. Deleting an item in the UI
+removes it from its folder. Claude Code, Codex and Copilot run `folders list|show` without asking and
+ask before every other folders command and every `… move`.
 
 ## Schedules and webhooks
 

@@ -71,6 +71,9 @@ const BUILD_COMMANDS = [
   // #7980: import and fork create items in the project; exports only read.
   ...["agents", "pipelines", "toolkits"].flatMap((r) => ["import", "fork"].map((v) => `${r} ${v}`)),
   "skills fork",
+  // #7997: folder writes change the project (no social route is named in token_scope.py).
+  ...["create", "rename", "pin", "unpin", "move", "remove", "delete"].map((v) => `folders ${v}`),
+  ...["agents", "pipelines", "skills", "toolkits", "credentials"].map((r) => `${r} move`),
 ];
 
 /** The scoped-token operation for a command path like "agents run" (AC-9 table). */

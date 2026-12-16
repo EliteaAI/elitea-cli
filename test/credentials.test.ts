@@ -216,6 +216,8 @@ function serve() {
     if ((m = path.match(new RegExp(`^${CFG}/check_connection/${P}/(\\w+)$`))) && method === "POST") {
       return json(w.check.body, w.check.status);
     }
+    // #7997: the folder service answers (no folders) so the FOLDER column is empty, not "?".
+    if (path.startsWith("/api/v2/social/folders/")) return Response.json({ total: 0, folders: [] });
     return new Response("unexpected", { status: 500 });
   });
   vi.stubGlobal("fetch", fetchMock);
