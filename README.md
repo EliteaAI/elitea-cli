@@ -76,6 +76,10 @@ tested with 1.0.125).
 | `elitea-cli toolkits test <toolkit> <tool>` | Run one tool once and print its result |
 | `elitea-cli toolkits delete <toolkit>` | Delete a toolkit (agents that use it lose it) |
 | `elitea-cli agents toolkits add\|remove <agent> <toolkit>` | Attach a toolkit to an agent version, or detach it |
+| `elitea-cli indexes list\|status\|get <toolkit> [<index>]` | A toolkit's search indexes: state, counts, saved settings, history ([Indexes](#indexes)) |
+| `elitea-cli indexes create\|run <toolkit> <index> [--wait]` | Build a new index, or re-index one (`--clean`: every item) |
+| `elitea-cli indexes update\|edit\|stop\|delete <toolkit> <index>` | Change an index's saved settings, stop its run, delete it |
+| `elitea-cli indexes search\|check <toolkit> …` | Search an index, or check its source for changes |
 | `elitea-cli agents subagents list\|add\|remove <agent> [<subagent>]` | An agent's sub-agents (agents or pipelines it calls as tools); add or remove one ([Sub-agents](#sub-agents)) |
 | `elitea-cli chats list` | Your chats in the project (the web UI's chat list), newest first |
 | `elitea-cli chats show <id>` | A chat's messages, oldest first, in full |
@@ -796,6 +800,71 @@ tools)`. Already attached → said, exit 0, nothing changed; to change the tools
 again. A tool the toolkit doesn't have → exit 6. `remove` of a toolkit that is not attached → exit 5.
 A published version cannot change (exit 6, create a version first); if someone attached or detached
 it in between → exit 6. Pipelines name their toolkits in the pipeline YAML (`pipelines update --yaml`).
+
+## Indexes
+
+A toolkit with PGVector settings (`pgvector_configuration` and `embedding_model`) keeps search
+indexes of its source: Confluence pages, Jira issues, repository files, bucket files. Agents search
+them with the toolkit's `search_index` tool; these commands build and look after them, as the
+toolkit's **Indexes** tab does.
+
+```sh
+elitea-cli indexes list "Confluence EL"
+# NAME  STATE      INDEXED  UPDATED           SCHEDULED
+# docs  completed  412/412  2026-12-10 22:14  yes
+elitea-cli indexes create "Confluence EL" docs -f examples/index.yaml --wait
+elitea-cli indexes check "Confluence EL" docs
+# New items only: run elitea-cli indexes run "Confluence EL" docs
+elitea-cli indexes run "Confluence EL" docs --wait
+elitea-cli indexes search "Confluence EL" docs "release process" --top 5
+```
+
+| Command | What it does |
+|---|---|
+| `indexes list [<toolkit>]` | `NAME STATE INDEXED UPDATED SCHEDULED` (`INDEXED` = indexed/total items, `?` while the total is unknown; `(stale)` after 5 minutes without progress). No toolkit: every toolkit that indexes, with a `TOOLKIT` column |
+| `indexes status <toolkit> <index>` | State, items indexed / skipped / total, chunks, last update, the error; `--check` exits by state for CI |
+| `indexes get <toolkit> <index>` | Adds the saved settings, the last successful run, whether it is scheduled and the last 10 runs (`--history n\|all`); `-o yaml` is the file `update -f` takes |
+| `indexes create <toolkit> <index>` | Start the first run of a new index; settings with `-f <file>` ([examples/index.yaml](examples/index.yaml)) and `--set key=value` |
+| `indexes run <toolkit> <index>` | Re-index with the saved settings: new and changed items, or every item with `--clean` (asks first) |
+| `indexes update <toolkit> <index> -f <file>` | Save the settings the next run and the schedule use; `--dry-run` prints the diff. Starts no run |
+| `indexes edit <toolkit> <index>` | The saved settings as YAML in `$VISUAL`/`$EDITOR` |
+| `indexes stop <toolkit> <index>` | Stop its run: items of this run are removed, earlier data stays |
+| `indexes delete <toolkit> <index>` | Delete it with all its data and its schedule (a running one is stopped first) |
+| `indexes search <toolkit> [<index>] <query>` | `SCORE SOURCE TEXT`; no index = every index of the toolkit. `--top`, `--cut-off 0–1`, `--filter <json>`, `--full-text`, `--fields`; `--stepback` (the LLM rewrites the query) or `--summary` (the LLM answers; prints only the answer); both use tokens |
+| `indexes check <toolkit> <index>` | Has the source changed since the last run? `Up to date`, `New items only`, `Items changed or removed` or `Could not check every item`, with the counts. Confluence, Jira and SharePoint only |
+
+- **Names**: the toolkit as everywhere (id, exact name, any case, a unique part); the index by its
+  exact name, 1–32 characters. Unknown index → `No index 'x' in <toolkit>. Indexes: …`, exit 5. A
+  toolkit whose type cannot index, or without PGVector settings → exit 6 with what to set. A tool
+  the toolkit has not selected (`index_data`, `search_index`, `check_for_changes`…) → exit 6 before
+  anything runs; add it with `toolkits update`.
+- **Settings** are the type's `index_data` parameters (`toolkits types <type> -o json`):
+  `chunking_config`, `progress_step` and the type's own (`space_key`, `cql`, `branch`,
+  `whitelist`…). An unknown key → `Unknown setting 'x' for <toolkit>. Use one of: …`, exit 2.
+  EliteA saves the settings of every run as the index's settings, so `run -f`/`--set` change them
+  too. `update -f` takes the `get -o yaml` file or plain settings: only a change is sent, keys left
+  out keep their value, a key set to `null` is removed; the index can't be renamed (exit 2). While
+  the index runs EliteA refuses (exit 6). `run` refuses an index without saved settings (give them
+  with `-f`) or with a saved key the type no longer has (fix it with `edit`), exit 6.
+- **Runs** return once started (`Started indexing 'docs' in Confluence EL`; `-q` prints the task
+  id). `--wait` follows this run (an earlier run's result never ends it) and prints progress to
+  stderr every 10 s, then the status block: exit 0 completed (also partly indexed, with a note),
+  1 failed or cancelled, 1 when the run stopped without finishing (its worker is gone, or no
+  progress for 5 minutes), 8 when `--timeout` (1–240 minutes, default 30) passed: the run goes on.
+  Ctrl-C stops waiting only (exit 130). A run already going → EliteA's text and `Stop it with
+  elitea-cli indexes stop …`, exit 6. `--clean` is saved as `clean_index: true` with the run; with
+  `--wait` the CLI sets it back to `false` when the run ends, so scheduled runs stay incremental.
+- **Stop, delete, `--clean`** ask first; `--yes` skips; without a terminal and without `--yes` →
+  exit 2, nothing sent. An index that is not running → `'docs' is not running`, exit 0. Agents that
+  search a deleted index get no results from it.
+- **Schedules**: `indexes list` and `get` show whether an index is scheduled. Schedule one with
+  `schedules create` (`toolkit:` and `index_name:`, at most once a day; [Schedules and
+  webhooks](#schedules-and-webhooks)); it needs saved settings, so run the index once first.
+- **Roles**: viewers can list and read (`list`, `status`, `get`); everything else, `search` and
+  `check` too, needs an editor or admin (exit 4). Running or changing an index also needs write
+  access to the toolkit's folder (`You have read-only access to this index`, exit 4).
+- `toolkits test <toolkit> index_data --args …` still works, but stops the run after `--timeout`
+  seconds; use `indexes create|run`.
 
 ## Sub-agents
 

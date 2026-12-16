@@ -1,0 +1,15 @@
+# elitea-cli indexes create "Confluence EL" docs -f examples/index.yaml --wait
+# The settings of one index: the toolkit type's index_data parameters
+# (elitea-cli toolkits types confluence -o json lists them). The name comes from the command.
+# EliteA saves them: `indexes run` and the index's schedule use them; change them with
+# `indexes update` or `indexes edit`.
+space_key: EL                  # Confluence: the space to index (or cql, page_ids, label)
+include_attachments: true          # attachments are chunked with chunking_config below
+include_comments: true
+progress_step: 20              # report progress every 20 %
+chunking_config:               # per attachment type; leave it out for the type's default (in toolkits types)
+  .md:
+    max_tokens: 512
+  .pdf:
+    max_tokens: 512
+    use_llm: false
