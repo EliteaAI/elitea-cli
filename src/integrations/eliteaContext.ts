@@ -332,6 +332,36 @@ detaches it. Already attached → nothing changes; to change its tools, remove a
 \`--tools\`. A published version cannot change: create a version (\`agents version create\`) and
 attach there. \`agents get <agent>\` shows the attached toolkits.
 
+## Indexes
+
+A toolkit with PGVector settings keeps search indexes of its source (Confluence pages, Jira issues,
+repository files…). Reading needs no permission prompt:
+- \`elitea-cli indexes list [<toolkit>] --json\` → \`[{name, state, stale, indexed, total, updated_on,
+  scheduled}]\` (no toolkit: every toolkit that indexes, each row with \`toolkit\`).
+- \`elitea-cli indexes status <toolkit> <index>\` → state and counts; \`--check\` exits 0 when it is
+  completed or partly indexed, 8 while it runs, 1 when it failed or stopped.
+- \`elitea-cli indexes get <toolkit> <index> -o yaml\` → the saved settings, the last successful run and
+  the history.
+- **Search before you answer from an index**: \`elitea-cli indexes search <toolkit> <index> "<query>" -o
+  json [--top N]\` → \`[{page_content, metadata, score}]\`; leave out the index to search all of the
+  toolkit's indexes. \`--summary\` lets the LLM answer from the hits (uses tokens).
+- \`elitea-cli indexes check <toolkit> <index>\` says whether the source changed since the last run
+  (Confluence, Jira and SharePoint only).
+
+${t.theseAsk}
+- **Re-index**: \`elitea-cli indexes run <toolkit> <index> --wait\`: new and changed items only. Use
+  \`--clean\` (every item again, slow) only when the user asks or \`check\` says items changed or were
+  removed, and with \`--yes\` only after they agreed. Exit 1 = the run failed (see \`status\`), 8 = still
+  running when \`--timeout\` passed (it goes on), 6 = a run is already going.
+- **Create**: \`elitea-cli indexes create <toolkit> <name> --set key=value … --wait\` (name 1–32
+  characters; the keys are index_data's parameters in \`toolkits types <type> -o json\`).
+- **Settings**: \`indexes get … -o yaml > i.yaml\`, edit, \`indexes update <toolkit> <index> -f i.yaml
+  --dry-run\`, show the user the diff, then the same without \`--dry-run\`. \`indexes edit\` needs a
+  terminal: use this flow.
+- **Stop / delete**: only after the user confirmed the exact index: \`indexes stop <toolkit> <index>
+  --yes\`, \`indexes delete <toolkit> <index> --yes\` (all its data and its schedule go). To run an
+  index on a schedule use \`schedules create\` with \`toolkit:\` and \`index_name:\`.
+
 ## Sub-agents
 
 An agent can call other agents or pipelines as tools (a multi-agent setup). Only agents take
@@ -520,6 +550,8 @@ export const READ_COMMANDS = [
   "toolkits get",
   "toolkits types",
   "toolkits tools",
+  // #7979 AC-24: search and check read the index; only create, run, update, edit, stop and delete ask.
+  ...["list", "status", "get", "search", "check"].map((v) => `indexes ${v}`),
   "credentials list",
   "credentials get",
   "credentials types",
@@ -562,6 +594,7 @@ export const ASK_COMMANDS = [
   ...["pull", "push", "import", "export"].map((v) => `skills ${v}`),
   "pipelines skills",
   ...["toolkits", "credentials"].flatMap((r) => ["create", "update", "delete", "test"].map((v) => `${r} ${v}`)),
+  ...["create", "run", "update", "edit", "stop", "delete"].map((v) => `indexes ${v}`),
   "chats send",
   "chats delete",
   // download writes local files, so it asks too (AC-18).
