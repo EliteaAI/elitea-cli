@@ -51,6 +51,19 @@ import {
   updateCommand as toolkitUpdateCommand,
 } from "./commands/toolkits.js";
 import {
+  checkCommand as indexCheckCommand,
+  createCommand as indexCreateCommand,
+  deleteCommand as indexDeleteCommand,
+  editCommand as indexEditCommand,
+  getCommand as indexGetCommand,
+  listCommand as indexListCommand,
+  runCommand as indexRunCommand,
+  searchCommand as indexSearchCommand,
+  statusCommand as indexStatusCommand,
+  stopCommand as indexStopCommand,
+  updateCommand as indexUpdateCommand,
+} from "./commands/indexes.js";
+import {
   DEFAULT_LAST,
   DEFAULT_LIST_LIMIT,
   deleteCommand as chatDeleteCommand,
@@ -1153,6 +1166,140 @@ toolkitCommon(toolkits.command("fork").argument("<toolkit...>", "toolkit ids or 
     `\nA toolkit forked before is reported as already in the target. A toolkit whose credential the target\nlacks is created and needs configuration.\n\nExample:\n  elitea-cli toolkits fork "Jira EL" --to-project "Team QA"\n${TRANSFER_EXIT_HELP}`,
   )
   .action(forkToolkitsCommand);
+
+// #7979: toolkit indexes. A run is the index_data tool started on EliteA; --wait polls the index.
+const indexes = program
+  .command("indexes")
+  .description("List, create, run, follow, change, stop, search, check and delete a toolkit's indexes")
+  .addOption(envOption())
+  .enablePositionalOptions();
+
+const indexCommon = (cmd: Command) => cmd.addOption(envOption()).option("-p, --project <id|name>", PROJECT_HELP);
+const indexOutput = (cmd: Command, shape: string) => cmd.option("-o, --output <format>", `${OUTPUT_HELP}; json/yaml: ${shape}`).option("--json", "same as -o json");
+const TOOLKIT_ARG = "toolkit id, name (any case) or a unique part of it";
+const INDEX_ARG = "the exact index name";
+const SETTINGS_FILE_HELP = "settings from a YAML/JSON file (examples/index.yaml, or `indexes get -o yaml`); - reads stdin";
+const SET_HELP = "one setting, key=value (value read as YAML); repeatable. `toolkits types <type> -o json` lists index_data's keys";
+const INDEX_TIMEOUT_HELP = "with --wait: stop waiting after this long, 1–240 minutes (default: settings.timeout, else 30)";
+const INDEX_WAIT_HELP = "wait until this run ends: completed or partly indexed exit 0, failed or cancelled exit 1";
+const INDEX_RUN_EXIT_HELP = `
+Without --wait it returns once the run has started; the run goes on in EliteA either way.
+Exit codes: 0 started (or completed / partly indexed with --wait), 1 the run failed, was cancelled or
+stopped without finishing, 2 usage, 4 no rights, 5 unknown toolkit or index, 6 refused by EliteA
+(the index exists, a run is already going, no indexing), 8 --timeout passed (the run goes on),
+130 Ctrl-C (stopped waiting; the run goes on).`;
+
+indexOutput(indexCommon(indexes.command("list").argument("[toolkit]", `${TOOLKIT_ARG}; none = every toolkit that indexes`).description("List the indexes of a toolkit, or of every toolkit")), "[{id, name, state, stale, indexed, total, updated_on, scheduled}]")
+  .addHelpText(
+    "after",
+    "\nColumns: [TOOLKIT] NAME STATE INDEXED UPDATED SCHEDULED; INDEXED is indexed/total items (? while the total is unknown).\nWithout a toolkit, a toolkit whose indexes cannot be read is named on stderr and the exit code is 1.\n\nExamples:\n  elitea-cli indexes list \"Confluence EL\"\n  elitea-cli indexes list -o json",
+  )
+  .action(async (toolkit: string | undefined, opts) => {
+    process.exitCode = await indexListCommand(toolkit, opts);
+  });
+
+indexOutput(indexCommon(indexes.command("status").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Show an index's state, counts, last update and error")), "the index row, plus cli: {toolkit, index}")
+  .option("--check", "exit by state, for CI: completed/partly indexed 0, in progress 8, failed/cancelled/stale 1")
+  .addHelpText("after", '\nExamples:\n  elitea-cli indexes status "Confluence EL" docs\n  elitea-cli indexes status "Confluence EL" docs --check || echo "not ready"')
+  .action(async (toolkit: string, index: string, opts) => {
+    process.exitCode = await indexStatusCommand(toolkit, index, opts);
+  });
+
+indexOutput(indexCommon(indexes.command("get").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Show an index with its saved settings, last successful run, schedule and history")), "the index row (history cut to --history), plus cli and scheduled")
+  .option("--history <n|all>", "history entries to show (default 10)")
+  .addHelpText("after", '\nThe yaml output is the file `indexes update -f` takes.\n\nExamples:\n  elitea-cli indexes get "Confluence EL" docs\n  elitea-cli indexes get "Confluence EL" docs -o yaml > docs-index.yaml')
+  .action(async (toolkit: string, index: string, opts) => {
+    process.exitCode = await indexGetCommand(toolkit, index, opts);
+  });
+
+indexOutput(indexCommon(indexes.command("create").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", "a new index name, 1–32 characters").description("Create an index: start its first run")), "{task_id, toolkit, index}, or the index row with --wait")
+  .option("-f, --file <path>", SETTINGS_FILE_HELP)
+  .option("--set <key=value>", SET_HELP, collect)
+  .option("--wait", INDEX_WAIT_HELP)
+  .option("--timeout <minutes>", INDEX_TIMEOUT_HELP)
+  .addHelpText(
+    "after",
+    `\nSettings are the toolkit type's index_data parameters (chunking_config, progress_step, and the type's own,\ne.g. space_key for Confluence); EliteA saves them for the next runs and the schedule.\n${INDEX_RUN_EXIT_HELP}\n\nExamples:\n  elitea-cli indexes create "Confluence EL" docs -f examples/index.yaml --wait\n  elitea-cli indexes create "Confluence EL" docs --set space_key=EL --set progress_step=20`,
+  )
+  .action(async (toolkit: string, index: string, opts) => {
+    process.exitCode = await indexCreateCommand(toolkit, index, opts);
+  });
+
+indexOutput(indexCommon(indexes.command("run").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Re-index with the saved settings: new and changed items, or every item with --clean")), "{task_id, toolkit, index}, or the index row with --wait")
+  .option("--clean", "re-index every item from the source (asks first; --yes skips)")
+  .option("-f, --file <path>", `${SETTINGS_FILE_HELP}; these become the saved settings`)
+  .option("--set <key=value>", `${SET_HELP}; these become the saved settings`, collect)
+  .option("--wait", INDEX_WAIT_HELP)
+  .option("--timeout <minutes>", INDEX_TIMEOUT_HELP)
+  .option("-y, --yes", "don't ask before --clean")
+  .addHelpText(
+    "after",
+    `\nEliteA saves the settings of every run as the index's settings. --clean is saved too: with --wait the CLI\nsets clean_index back to false when the run ends, so scheduled runs stay incremental.\n${INDEX_RUN_EXIT_HELP}\n\nExamples:\n  elitea-cli indexes run "Confluence EL" docs --wait\n  elitea-cli indexes run "Confluence EL" docs --clean --yes --wait --timeout 120`,
+  )
+  .action(async (toolkit: string, index: string, opts) => {
+    process.exitCode = await indexRunCommand(toolkit, index, opts);
+  });
+
+indexOutput(indexCommon(indexes.command("update").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Save an index's settings for the next run and its schedule; starts no run")), "{changed, index, settings}")
+  .option("-f, --file <path>", "the settings (the `indexes get -o yaml` file, or plain settings); - reads stdin")
+  .option("--dry-run", "print the diff and send nothing")
+  .addHelpText(
+    "after",
+    '\nOnly a change is sent: keys left out keep their value, a key set to null is removed. A running index refuses (exit 6).\n\nExamples:\n  elitea-cli indexes get "Confluence EL" docs -o yaml > docs.yaml   # edit docs.yaml\n  elitea-cli indexes update "Confluence EL" docs -f docs.yaml --dry-run',
+  )
+  .action((toolkit: string, index: string, opts) => indexUpdateCommand(toolkit, index, opts));
+
+indexOutput(indexCommon(indexes.command("edit").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Change an index's saved settings in $VISUAL/$EDITOR")), "{changed, index, settings}")
+  .addHelpText("after", '\nA key deleted in the editor is removed. Needs a terminal; elsewhere use `indexes update -f`.\n\nExample:\n  elitea-cli indexes edit "Confluence EL" docs')
+  .action((toolkit: string, index: string, opts) => indexEditCommand(toolkit, index, opts));
+
+indexCommon(indexes.command("stop").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Stop a run: its new items are removed, earlier data stays"))
+  .option("-y, --yes", "don't ask")
+  .addHelpText("after", '\nAn index that is not running is left alone (exit 0). A stale run is stopped the same way.\n\nExample:\n  elitea-cli indexes stop "Confluence EL" docs --yes')
+  .action((toolkit: string, index: string, opts) => indexStopCommand(toolkit, index, opts));
+
+indexCommon(indexes.command("delete").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Delete an index with all its data and its schedule"))
+  .option("-y, --yes", "don't ask (a running index is stopped first)")
+  .addHelpText(
+    "after",
+    '\nAgents that search this toolkit get no results from the index afterwards. A running index is stopped first;\nif that fails, nothing is deleted (exit 6).\n\nExample:\n  elitea-cli indexes delete "Confluence EL" docs --yes',
+  )
+  .action((toolkit: string, index: string, opts) => indexDeleteCommand(toolkit, index, opts));
+
+indexOutput(
+  indexCommon(
+    indexes
+      .command("search")
+      .argument("<toolkit>", TOOLKIT_ARG)
+      .argument("<index-or-query>", "the index name, or the query to search every index of the toolkit")
+      .argument("[query]", "the query, when an index is named")
+      .description("Search a toolkit's index, or all of its indexes"),
+  ),
+  "the list of hits the tool returned; {answer} with --summary",
+)
+  .option("--top <n>", "at most n hits (default 10)")
+  .option("--cut-off <0-1>", "lowest score to keep (default 0.1)")
+  .option("--filter <json>", 'metadata filter, a JSON object, e.g. \'{"space": "EL"}\'')
+  .option("--full-text", "add full-text (keyword) matching to the vector search")
+  .option("--fields <f,...>", "only these output fields (page_content, score, metadata, metadata.<key>)")
+  .option("--stepback", "let the LLM rewrite the query first (uses tokens)")
+  .option("--summary", "let the LLM answer from the hits; prints only its answer (uses tokens)")
+  .addHelpText(
+    "after",
+    '\nColumns: SCORE SOURCE TEXT. Exit codes: 0 hits or none, 2 usage, 4 no rights (viewers cannot search), 5 unknown\ntoolkit or index, 6 the tool refused, 8 no answer in 300 s.\n\nExamples:\n  elitea-cli indexes search "Confluence EL" docs "release process" --top 5\n  elitea-cli indexes search "Confluence EL" "release process" -o json',
+  )
+  .action(async (toolkit: string, indexOrQuery: string, query: string | undefined, opts) => {
+    process.exitCode = await indexSearchCommand(toolkit, indexOrQuery, query, opts);
+  });
+
+indexOutput(indexCommon(indexes.command("check").argument("<toolkit>", TOOLKIT_ARG).argument("<index>", INDEX_ARG).description("Check whether the source changed since the index was built (nothing is indexed)")), "the check report")
+  .addHelpText(
+    "after",
+    '\nPrints "Up to date", "New items only" (run `indexes run`), "Items changed or removed" (run `indexes run --clean`)\nor "Could not check every item", with the counts. Only types that can list their source have it (Confluence,\nJira, SharePoint); others exit 6.\n\nExample:\n  elitea-cli indexes check "Confluence EL" docs',
+  )
+  .action(async (toolkit: string, index: string, opts) => {
+    process.exitCode = await indexCheckCommand(toolkit, index, opts);
+  });
 
 const chats = program
   .command("chats")

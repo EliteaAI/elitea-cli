@@ -75,7 +75,7 @@ export interface ToolkitOptions {
 // Session: the project, its type catalog (read once, only when needed) and its toolkits
 // ---------------------------------------------------------------------------------------------
 
-class Session {
+export class Session {
   private catalog?: Promise<Record<string, ToolkitType>>;
   private mcpCatalog?: Promise<Record<string, ToolkitType>>;
 
@@ -114,7 +114,7 @@ class Session {
   }
 }
 
-async function session(opts: Pick<ToolkitOptions, "project">): Promise<Session> {
+export async function session(opts: Pick<ToolkitOptions, "project">): Promise<Session> {
   const { client, projectId, baseUrl } = await projectSession(opts.project);
   ctx.secretKeys = [...new Set([...ctx.secretKeys, "Authorization", "authorization"])];
   return new Session(client, projectId, baseUrl);
@@ -123,7 +123,7 @@ async function session(opts: Pick<ToolkitOptions, "project">): Promise<Session> 
 const NOT_AVAILABLE = (type: string) => `Toolkit type ${type} is not available in this project — run \`elitea-cli toolkits types\``;
 
 /** One toolkit by id or name (story 02 AC-21a); unknown or ambiguous → exit 5. */
-async function resolveToolkit(s: Session, query: string): Promise<Toolkit> {
+export async function resolveToolkit(s: Session, query: string): Promise<Toolkit> {
   const hits = findToolkits(await s.toolkits(), query);
   if (hits.length === 1) return hits[0]!;
   if (hits.length === 0) throw notFoundError(`Toolkit "${query}" not found in project ${s.projectId} — run \`elitea-cli toolkits list\``);
@@ -131,7 +131,7 @@ async function resolveToolkit(s: Session, query: string): Promise<Toolkit> {
 }
 
 /** The toolkit as stored (the list rows are enriched for the UI). */
-async function loadToolkit(s: Session, query: string): Promise<{ toolkit: Toolkit; schema: ToolkitType | undefined }> {
+export async function loadToolkit(s: Session, query: string): Promise<{ toolkit: Toolkit; schema: ToolkitType | undefined }> {
   const found = await resolveToolkit(s, query);
   const toolkit = await s.client.getToolkit(s.projectId, found.id);
   return { toolkit, schema: await s.schema(toolkit.type) };
@@ -175,7 +175,7 @@ function readableLine(line: string): string {
  * AC-7: a refused write shows the platform's text and its field errors, exit 6. A blocked type and
  * the sharing rules are platform rules (403), not missing permissions; other 403s → story 02 AC-8.
  */
-function refusal(err: unknown): unknown {
+export function refusal(err: unknown): unknown {
   if (err instanceof AccessDeniedError) {
     const text = err.platform?.text;
     if (!err.code?.startsWith("TOKEN_SCOPE_") && text && /not available in this deployment|shar(ed|ing)|public project/i.test(text)) return new CliError(text, EXIT.conflict);

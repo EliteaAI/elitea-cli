@@ -1,4 +1,5 @@
 import { ctx, isDebug } from "./context.js";
+import type { IndexRow, IndexSummary } from "./indexesCore.js";
 import { BUSY_MESSAGE, httpErrorMessage, parseErrorBody, platformText } from "./platformError.js";
 
 import { redactBody, redactPath, scrub, scrubAll } from "./redact.js";
@@ -819,12 +820,56 @@ export class EliteaClient {
   ): Promise<{ result?: ToolTestResult; task_id?: string }> {
     return this.request("POST", `/api/v2/elitea_core/test_toolkit_tool/prompt_lib/${projectId}`, {
       query: { await_response: "true", timeout: timeoutSeconds },
-      body: {
-        toolkit_config: { toolkit_id: toolkit.id, type: toolkit.type, toolkit_name: toolkit.toolkit_name ?? undefined, settings: toolkit.settings },
-        tool_name: tool,
-        tool_params: params,
-      },
+      body: toolRunBody(toolkit, tool, params),
     });
+  }
+
+  /**
+   * Start one tool of a saved toolkit and return at once (`await_response=false`) with its task id.
+   * `index_data` always goes this way: the sync mode stops the task at its timeout (#7979). For
+   * `index_data` the platform runs the toolkit as stored, writes the index row (`in_progress`, this
+   * task id, the parameters as the saved settings) and refuses a run already going with 400.
+   */
+  startToolkitTool(
+    projectId: number,
+    toolkit: Pick<Toolkit, "id" | "type" | "toolkit_name" | "settings">,
+    tool: string,
+    params: Record<string, unknown>,
+  ): Promise<{ task_id?: string }> {
+    return this.request("POST", `/api/v2/elitea_core/test_toolkit_tool/prompt_lib/${projectId}`, {
+      query: { await_response: "false" },
+      body: toolRunBody(toolkit, tool, params),
+    });
+  }
+
+  /** A task's status (`pending`, `running`, `stopped`…); a task the node no longer knows → 400 "Unknown task". */
+  getTask(projectId: number, taskId: string): Promise<{ status?: string }> {
+    return this.get(`/api/v2/elitea_core/application_task/prompt_lib/${projectId}/${encodeURIComponent(taskId)}`);
+  }
+
+  /** The indexes of a toolkit, newest first; `[]` before anything was indexed. 400 when the toolkit cannot index. */
+  listIndexes(projectId: number, toolkitId: number): Promise<IndexRow[]> {
+    return this.get<IndexRow[]>(`/api/v2/elitea_core/index_meta/prompt_lib/${projectId}/${toolkitId}`);
+  }
+
+  /** The short list: name, state, updated_on, scheduled, schedulable. */
+  indexSummary(projectId: number, toolkitId: number): Promise<IndexSummary[]> {
+    return this.request("GET", `/api/v2/elitea_core/index_meta/prompt_lib/${projectId}/${toolkitId}`, { query: { summary: "true" } });
+  }
+
+  /** Save the settings the next run and the next scheduled run use; 404 unknown index, 409 while it runs. */
+  saveIndexSettings(projectId: number, toolkitId: number, index: string, configuration: Record<string, unknown>): Promise<{ ok?: boolean; configuration?: Record<string, unknown> }> {
+    return this.request("PUT", `/api/v2/elitea_core/index_config/prompt_lib/${projectId}/${toolkitId}/${encodeURIComponent(index)}`, { body: { configuration } });
+  }
+
+  /** Stop a run: its new chunks are removed, earlier data stays. `null` task id when the row has none. */
+  stopIndex(projectId: number, toolkitId: number, index: string, taskId: string | null): Promise<{ ok?: boolean; cancelled?: boolean; reason?: string }> {
+    return this.request("DELETE", `/api/v2/elitea_core/index_cancel/prompt_lib/${projectId}/${toolkitId}/${encodeURIComponent(index)}/${encodeURIComponent(taskId ?? "null")}`);
+  }
+
+  /** Delete an index by its row id: its runs, every chunk and its schedule. */
+  async deleteIndex(projectId: number, toolkitId: number, rowId: string): Promise<void> {
+    await this.request("DELETE", `/api/v2/elitea_core/index_meta/prompt_lib/${projectId}/${toolkitId}/${encodeURIComponent(rowId)}`);
   }
 
   /** Skills attached to a version (they are not part of the version object). */
@@ -1359,6 +1404,15 @@ export interface UploadedArtifact {
 /** EliteA sends an invalid token to its login page instead of answering 401. */
 export function isLoginRedirect(location: string): boolean {
   return /forward-auth|access_denied|login/.test(location);
+}
+
+/** The body of `test_toolkit_tool`: the saved toolkit, the tool and its parameters. */
+function toolRunBody(toolkit: Pick<Toolkit, "id" | "type" | "toolkit_name" | "settings">, tool: string, params: Record<string, unknown>): Record<string, unknown> {
+  return {
+    toolkit_config: { toolkit_id: toolkit.id, type: toolkit.type, toolkit_name: toolkit.toolkit_name ?? undefined, settings: toolkit.settings },
+    tool_name: tool,
+    tool_params: params,
+  };
 }
 
 function withQuery(path: string, query: RequestOptions["query"]): string {
