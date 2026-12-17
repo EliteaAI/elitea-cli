@@ -1,7 +1,7 @@
 import { input } from "@inquirer/prompts";
 import { AgentChat } from "../agentChat.js";
 import type { EliteaAgent } from "../elitea.js";
-import { needsTerminal, usageError } from "../errors.js";
+import { EXIT, exitCodeOf, needsTerminal, usageError } from "../errors.js";
 import { parseFormat } from "../output.js";
 import { pickAgent, resolveAgent, resolveVersion } from "../resolve.js";
 import { isInteractive } from "../session.js";
@@ -58,6 +58,7 @@ async function repl(chat: AgentChat, agent: EliteaAgent, agents: EliteaAgent[], 
       // Keep the session alive; auth errors still end it.
       if ((err as Error).name === "AuthError") throw err;
       console.error(`error: ${(err as Error).message}`);
+      if (exitCodeOf(err) === EXIT.timeout) console.error("/new starts a new conversation with the same agent.");
     }
   }
 }

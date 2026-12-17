@@ -502,6 +502,18 @@ describe("chats send (AC-6…AC-7a, AC-12)", () => {
     expect(await sendCommand("101", "hi", {})).toBe(EXIT.timeout);
   });
 
+  it("a chat that waits for an approval or a sign-in refuses the next message: exit 8, nothing sent (#7818)", async () => {
+    w.reply = { text: "Approve?", streaming: false, meta: { hitl_interrupts: [{ id: "a" }] } };
+    expect(await sendCommand("101", "in js-preview create tmpt.txt", {})).toBe(EXIT.timeout);
+    const before = writes().length;
+    const err = await failure(sendCommand("101", "authorize", { output: "json" }));
+    expect(exitCodeOf(err)).toBe(EXIT.timeout);
+    expect(err!.message).toBe(
+      "The chat is waiting for input on EliteA (an approval or a sign-in); nothing was sent. Answer it there first: https://elitea.test/app/chat/101",
+    );
+    expect(writes()).toHaveLength(before);
+  });
+
   it("several agents need --to (name or id); none → exit 2", async () => {
     const err = await failure(sendCommand("102", "hi", {}));
     expect(err?.message).toBe("Chat has several agents: Reviewer, Business Analyst — pass --to <agent>");

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { AgentChat, conversationName, replyOutcome } from "../src/agentChat.js";
+import { AgentChat, conversationName, pendingPause, replyOutcome } from "../src/agentChat.js";
+import { EXIT, exitCodeOf } from "../src/errors.js";
 import { findAgent } from "../src/commands/agentChat.js";
 import { EliteaClient, EliteaError } from "../src/elitea.js";
 
@@ -61,7 +62,8 @@ describe("AgentChat", () => {
   });
 
   it("reuses the conversation for follow-ups and starts over after reset", async () => {
-    const { client, calls } = fakeEliteA([[group(11, "a")], [group(11, "b")], [group(11, "c")]]);
+    // A follow-up first reads the newest group (no pause pending), then polls its reply.
+    const { client, calls } = fakeEliteA([[group(11, "a")], [group(11, "a")], [group(11, "b")], [group(11, "c")]]);
     const chat = new AgentChat(client, 4, { agentId: 9, agentName: "Calc", ...fast });
     await chat.send("one");
     await chat.send("two");
@@ -71,9 +73,10 @@ describe("AgentChat", () => {
   });
 
   it("continues an existing conversation by id", async () => {
-    const { client, calls } = fakeEliteA([[group(11, "again")]]);
+    const { client, calls } = fakeEliteA([[group(6, "before")], [group(11, "again")]]);
     const chat = new AgentChat(client, 4, { agentId: 9, agentName: "Calc", conversation: 7, ...fast });
     expect((await chat.send("hi")).answer).toBe("again");
+    expect(calls.find((c) => c.path.startsWith(`${api}/messages/prompt_lib/4/7`))!.path).toContain("limit=1");
     expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/conversations/prompt_lib/4"))).toBe(false);
   });
 
@@ -131,6 +134,49 @@ describe("AgentChat.start / waitFor", () => {
     const { client } = fakeEliteA([[group(11, "Approve?", false, { hitl_interrupt: { id: "x" } })]]);
     const chat = new AgentChat(client, 4, { agentId: 9, agentName: "P", ...fast });
     await expect(chat.send("go")).rejects.toThrow("waiting for your input; answer it in EliteA: https://elitea.test/app/chat/7");
+  });
+});
+
+describe("a chat that waits on a person (#7818)", () => {
+  const sent = (calls: Array<{ method: string; path: string }>) => calls.filter((c) => c.method === "POST" && c.path.includes("/messages/"));
+
+  it.each([
+    ["an undecided approval card", { hitl_interrupts: [{ id: "a", decided: true }, { id: "b" }] }],
+    ["a single card", { hitl_interrupt: { id: "x" } }],
+    ["a toolkit sign-in", { authorization_requests: [{ id: "s" }] }],
+  ])("refuses a message past %s: exit 8, nothing sent", async (_label, meta) => {
+    const { client, calls } = fakeEliteA([[group(6, "Approve?", false, meta)]]);
+    const chat = new AgentChat(client, 4, { agentId: 9, agentName: "Calc", conversation: 7, ...fast });
+    const err = await chat.send("authorize").then(() => undefined, (e: unknown) => e as Error);
+    expect(exitCodeOf(err)).toBe(EXIT.timeout);
+    expect(err!.message).toBe(
+      "The chat is waiting for input on EliteA (an approval or a sign-in); nothing was sent. Answer it there first: https://elitea.test/app/chat/7",
+    );
+    expect(sent(calls)).toEqual([]);
+  });
+
+  it("a decided card or an answered sign-in is no pause", () => {
+    expect(pendingPause(group(1, "ok", false, { hitl_interrupts: [{ id: "a", decided: true }] }))).toBe(false);
+    expect(pendingPause(group(1, "ok", false, { hitl_interrupt: null, authorization_requests: [] }))).toBe(false);
+    expect(pendingPause(undefined)).toBe(false);
+  });
+
+  it("the next message in the same session is refused after a pause, then /new starts over", async () => {
+    const paused = group(11, "Approve?", false, { hitl_interrupt: { id: "x" } });
+    const { client, calls } = fakeEliteA([[paused], [paused], [group(11, "fresh")]]);
+    const chat = new AgentChat(client, 4, { agentId: 9, agentName: "P", ...fast });
+    await expect(chat.send("go")).rejects.toThrow("waiting for your input");
+    await expect(chat.send("authorize")).rejects.toThrow("nothing was sent");
+    expect(sent(calls)).toHaveLength(1);
+    chat.reset();
+    expect((await chat.send("new topic")).answer).toBe("fresh");
+  });
+
+  it("a new conversation is not checked", async () => {
+    const { client, calls } = fakeEliteA([[group(11, "4")]]);
+    const chat = new AgentChat(client, 4, { agentId: 9, agentName: "Calc", ...fast });
+    await chat.send("2+2?");
+    expect(calls.filter((c) => c.method === "GET" && c.path.includes("limit=1"))).toEqual([]);
   });
 });
 
