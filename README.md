@@ -667,9 +667,20 @@ elitea-cli credentials list [--type github]        # ID, TITLE, TYPE, SCOPE, STA
 elitea-cli credentials get "Jira EL"               # every field; secrets as ****
 ```
 
-`SCOPE` is `project`, `personal` (your personal project) or `shared` (shared from the public
-project). `STATUS` is the result of the last check EliteA stored (`ok`, `failed`, `unknown`); `list`
-runs no check. Name a credential by id, title (`elitea_title`) or label.
+`list` shows what the project can use, in the order EliteA looks a title up: the project's own
+credentials, then, in a team project, your personal ones (as the UI's credential picker offers
+them), then those shared from the public project. `SCOPE` is `project`, `personal` (your personal
+project) or `shared` (shared from the public project). `STATUS` is the result of the last check
+EliteA stored (`ok`, `failed`, `unknown`); `list` runs no check.
+
+Name a credential by id, uuid, title (`elitea_title`) or label. Ids are unique per project only: an
+id used by two of those projects is never guessed (`matches several`, exit 5, with each one's
+title and uuid), and `list` says which ids are used twice. A title in two of them resolves as
+EliteA resolves it: the project's own first, then personal, then shared.
+
+A **shared** credential lives in the public project, where admins share it with every project.
+`shared: true` in a file is refused anywhere else (exit 2, nothing sent): there EliteA would store
+the flag and share nothing.
 
 ### `create` / `update`
 
@@ -711,8 +722,9 @@ printf %s "$NEW_TOKEN" | elitea-cli credentials update jira_el -f jira-cred.yaml
 ```
 
 EliteA's refusals (a duplicate title, a missing required field, an admin-managed type, a team
-sign-in only project admins may change) are printed as EliteA words them, exit 6. A credential
-shared from another project is changed in that project (`-p <id>`).
+sign-in only project admins may change) are printed as EliteA words them, exit 6. A personal
+credential listed in a team project is changed, tested and deleted in your personal project. A
+credential shared from another project is changed in that project (`-p <id>`).
 
 ### `test` / `delete`
 
@@ -947,7 +959,10 @@ that does not exist, is in another project or is not visible to you → `Chat no
 needs `--to <agent>` (name or id); a chat without an agent exits 2. A chat whose reply is still
 being written is refused (`Chat is still running…`, exit 6) and nothing is sent. Two `send`s
 started at the same moment can both pass that check: EliteA itself does not refuse the second.
-`agents chat <agent> -c <id> "<message>"` sends the same request.
+A chat that waits on a person (an approval card nobody decided, a toolkit sign-in) is refused as
+well: `The chat is waiting for input on EliteA…`, exit 8, nothing sent; answer it in EliteA first,
+as the UI requires. `agents chat <agent> -c <id> "<message>"` sends the same request, with the same
+checks.
 
 ### `chats delete <id>…`
 

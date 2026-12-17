@@ -279,11 +279,14 @@ function mergeData(base: Doc, changes: Doc): Doc {
   return base;
 }
 
-/** SCOPE in `credentials list` (AC-2, AC-12). */
-export function scopeOf(credential: Credential, projectId: number, personalProjectId: number | undefined): "project" | "personal" | "shared" {
-  if (credential.project_id !== projectId) return "shared";
-  if (credential.shared) return "shared";
-  return projectId === personalProjectId ? "personal" : "project";
+/**
+ * SCOPE in `credentials list` (AC-2, AC-12), by the project the credential lives in: this one,
+ * the user's personal project, or another (the public project shares its credentials with every
+ * project). The `shared` flag is not looked at: outside the public project it shares nothing (#7818).
+ */
+export function scopeOf(credential: Pick<Credential, "project_id">, projectId: number, personalProjectId: number | undefined): "project" | "personal" | "shared" {
+  if (credential.project_id === projectId) return projectId === personalProjectId ? "personal" : "project";
+  return credential.project_id === personalProjectId ? "personal" : "shared";
 }
 
 /** STATUS in `credentials list`: the stored result of the last check; no check is run (AC-2). */
@@ -293,21 +296,35 @@ export function statusOf(credential: Pick<Credential, "status_ok" | "status_logs
   return "unknown";
 }
 
-/** Types whose credential holds a browser sign-in (Microsoft login) in `refresh_token` (AC-11). */
+/**
+ * The credential is set up for a browser sign-in that nobody did yet (AC-11). The platform's own rule
+ * (elitea_core schedule_risk `_uses_personal_token`, #7818): a credential signs in when it has an
+ * OAuth discovery endpoint (Microsoft custom app, OpenAPI), an OAuth app (Default app, Sign in with
+ * Atlassian) or, for Dataverse, a tenant and a Dynamics URL. A Jira key or token, or a SharePoint
+ * App-only secret, needs no sign-in although the type has a `refresh_token` field.
+ */
 export function needsSignIn(type: CredentialType | undefined, credential: Credential): boolean {
   const field = dataSchema(type).properties?.refresh_token;
   if (!field || !isSecretSchema(deref(field, dataSchema(type)))) return false;
+  const data = credential.data ?? {};
   // The credential acts with each person's own Microsoft sign-in: nothing to store here.
-  if (credential.data?.auth_mode === "entra_delegated") return false;
-  return !hasValue(credential.data?.refresh_token);
+  if (data.auth_mode === "entra_delegated") return false;
+  // Signed in: reads say `saved_login` and never return the token (#7917); older servers return its reference.
+  if (data.saved_login === true || hasValue(data.refresh_token)) return false;
+  const dynamics = typeof data.url === "string" && /^https?:\/\/[^/]+\.dynamics\.com(\/|$)/i.test(data.url.trim());
+  return hasValue(data.oauth_discovery_endpoint) || hasValue(data.oauth_app_id) || (credential.type === "dataverse" && hasValue(data.tenant_id) && dynamics);
 }
 
-/** Exact id, exact title, title case-insensitively, then label; ambiguity is reported by the caller. */
+/**
+ * Exact id, uuid, exact title, title case-insensitively, then label; ambiguity is reported by the
+ * caller. Ids are unique per project only: the same id can come back from several projects.
+ */
 export function findCredentials(rows: Credential[], query: string): Credential[] {
   const q = query.trim();
   const lower = q.toLowerCase();
   for (const match of [
     (c: Credential) => String(c.id) === q,
+    (c: Credential) => c.uuid === q,
     (c: Credential) => c.elitea_title === q,
     (c: Credential) => c.elitea_title.toLowerCase() === lower,
     (c: Credential) => c.label === q,

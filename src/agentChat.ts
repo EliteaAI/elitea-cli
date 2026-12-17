@@ -1,4 +1,5 @@
 import type { AgentConversation, AgentVariable, EliteaClient, MessageGroup } from "./elitea.js";
+import { CliError, EXIT } from "./errors.js";
 
 export interface AgentReply {
   answer: string;
@@ -63,15 +64,24 @@ export function groupText(group: MessageGroup): string {
 /** A failed model call that the SDK returned as the answer text (the server checks the same, utils/error_text.py). */
 const PROVIDER_ERROR_ANSWER = /^Error: (?:Error code: [45]\d\d\b|LLM stream (?:stalled|interrupted)\b)/;
 
+/**
+ * The group waits on a person: an approval card nobody decided yet, or a toolkit sign-in. The
+ * platform's own rule (elitea_core run_outcome `_has_pending_pause`); a card marked `decided` is
+ * answered already, as in the UI (`getPendingInterrupts`).
+ */
+export function pendingPause(group: MessageGroup | undefined): boolean {
+  const meta = group?.meta ?? {};
+  const plural = Array.isArray(meta.hitl_interrupts) && meta.hitl_interrupts.length > 0 ? meta.hitl_interrupts : undefined;
+  const cards = plural ?? (meta.hitl_interrupt && typeof meta.hitl_interrupt === "object" ? [meta.hitl_interrupt] : []);
+  const open = cards.some((c) => !(c && typeof c === "object" && (c as { decided?: unknown }).decided));
+  return open || (Array.isArray(meta.authorization_requests) && meta.authorization_requests.length > 0);
+}
+
 /** Classify a reply group that is no longer streaming. */
 export function replyOutcome(group: MessageGroup): RunResult {
   const answer = groupText(group);
   const meta = group.meta ?? {};
-  const pendingInterrupts =
-    (Array.isArray(meta.hitl_interrupts) && meta.hitl_interrupts.length > 0) ||
-    (meta.hitl_interrupt !== undefined && meta.hitl_interrupt !== null) ||
-    (Array.isArray(meta.authorization_requests) && meta.authorization_requests.length > 0);
-  if (pendingInterrupts) return { status: "waiting_for_input", answer };
+  if (pendingPause(group)) return { status: "waiting_for_input", answer };
   if (meta.is_error || PROVIDER_ERROR_ANSWER.test(answer.trimStart())) {
     const error = (typeof meta.error === "string" && meta.error.trim()) || answer || "The run failed";
     return { status: "failed", answer, error };
@@ -110,10 +120,16 @@ export class AgentChat {
     this.opts.conversation = undefined;
   }
 
-  /** Send `text`; resolves once EliteA accepted it (the reply is still being written). */
+  /**
+   * Send `text`; resolves once EliteA accepted it (the reply is still being written). In a chat
+   * that already exists, a pause nobody answered (approval, sign-in) refuses it with exit 8 and
+   * nothing is sent: the UI keeps the composer closed then, and EliteA itself does not check (#7818).
+   */
   async start(text: string): Promise<StartedRun> {
+    const existing = this.conversation !== undefined || this.opts.conversation !== undefined;
     await this.ensureConversation(text);
     const conversation = this.conversation!;
+    if (existing) await this.ensureNotPaused(conversation.id);
     const { response_message_group_id: replyId } = await this.client.sendMessage(
       this.projectId,
       conversation.uuid,
@@ -151,6 +167,12 @@ export class AgentChat {
     return { answer: result.answer || result.error || "", conversationId: run.conversationId };
   }
 
+  /** The newest group is the run's last answer: the platform reads a pause from it alone. */
+  private async ensureNotPaused(conversationId: number): Promise<void> {
+    const [last] = await this.client.recentMessages(this.projectId, conversationId, 1);
+    if (pendingPause(last)) throw new CliError(waitingForInput(conversationUrl(this.client.baseUrl, conversationId)), EXIT.timeout);
+  }
+
   private async ensureConversation(firstMessage: string): Promise<void> {
     if (this.conversation) return;
     const { agentId, agentName, versionId, variables } = this.opts;
@@ -175,6 +197,9 @@ export class AgentChat {
     this.participantId = participant.id;
   }
 }
+
+export const waitingForInput = (url: string) =>
+  `The chat is waiting for input on EliteA (an approval or a sign-in); nothing was sent. Answer it there first: ${url}`;
 
 export function conversationUrl(baseUrl: string, conversationId: number): string {
   return `${baseUrl}/app/chat/${conversationId}`;

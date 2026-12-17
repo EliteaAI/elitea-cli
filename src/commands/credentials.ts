@@ -19,7 +19,7 @@ import {
   titleOf,
   updateBody,
 } from "../credentialsCore.js";
-import { AccessDeniedError, type Credential, type CredentialType, type EliteaClient, EliteaError } from "../elitea.js";
+import { AccessDeniedError, type Credential, type CredentialType, type EliteaClient, EliteaError, PUBLIC_PROJECT_ID } from "../elitea.js";
 import { CliError, EXIT, needsTerminal, notFoundError, usageError } from "../errors.js";
 import { claimStdin, confirmDestructive, readStdin } from "../interaction.js";
 import { type OutputFormat, parseFormat, printData, printQuiet, render } from "../output.js";
@@ -48,13 +48,20 @@ interface Session {
   projectId: number;
   baseUrl: string;
   types: CredentialType[];
+  /** The user's personal project; undefined when the user could not be read. */
+  personalProjectId?: number;
 }
 
 async function session(opts: CredentialOptions): Promise<Session> {
   const { client, projectId, baseUrl } = await projectSession(opts.project);
-  const types = await client.listCredentialTypes(projectId);
-  return { client, projectId, baseUrl, types };
+  const [types, user] = await Promise.all([client.listCredentialTypes(projectId), client.getUser().catch(() => undefined)]);
+  return { client, projectId, baseUrl, types, personalProjectId: user?.personal_project_id };
 }
+
+/** In a team project the user's personal credentials are usable too (the UI offers them, #7818). */
+const inTeamProject = (s: Session) => s.personalProjectId !== undefined && s.personalProjectId !== s.projectId;
+
+const scope = (s: Session, c: Pick<Credential, "project_id">) => scopeOf(c, s.projectId, s.personalProjectId);
 
 const typeOf = (s: Session, name: string) => s.types.find((t) => t.type === name);
 
@@ -78,8 +85,26 @@ function requireType(s: Session, name: string | undefined, source: string): Cred
   return typeOf(s, name);
 }
 
-/** Credentials this project can use: its own and those shared with it (AC-2). */
-const visible = (s: Session, type?: string) => s.client.listCredentials(s.projectId, { type, includeShared: true });
+/**
+ * Credentials this project can use, in the order the platform looks a title up (AC-2, AC-5):
+ * its own, the user's personal ones (team project only, #7818), then those the public project shares.
+ */
+async function visible(s: Session, type?: string): Promise<Credential[]> {
+  const [listed, personal] = await Promise.all([
+    s.client.listCredentials(s.projectId, { type, includeShared: true }),
+    inTeamProject(s) ? s.client.listCredentials(s.personalProjectId!, { type }).catch(() => []) : Promise.resolve([]),
+  ]);
+  const own = listed.filter((c) => c.project_id === s.projectId);
+  return [...own, ...personal.filter((c) => c.project_id === s.personalProjectId), ...listed.filter((c) => c.project_id !== s.projectId)];
+}
+
+const LEVEL = { project: 0, personal: 1, shared: 2 } as const;
+
+/** One candidate in an ambiguity message: enough to tell same-id credentials of two projects apart. */
+const candidate = (s: Session, c: Credential) => {
+  const where = scope(s, c);
+  return `${c.elitea_title} (id ${c.id}, ${where === "shared" ? `shared from project ${c.project_id}` : where}, uuid ${c.uuid})`;
+};
 
 /** One credential by id or title (story 02 AC-21a); unknown or ambiguous → exit 5. */
 async function resolveCredential(s: Session, query: string | undefined, verb: string): Promise<Credential> {
@@ -97,17 +122,22 @@ async function resolveCredential(s: Session, query: string | undefined, verb: st
     });
   }
   const hits = findCredentials(rows, query);
-  // The same id can come from this project and from the shared list: prefer this project's.
-  const own = hits.filter((c) => c.project_id === s.projectId);
-  const pick = hits.length > 1 && own.length === 1 && String(own[0]!.id) === query.trim() ? own : hits;
-  if (pick.length === 1) return pick[0]!;
-  if (pick.length === 0) throw notFoundError(`Credential "${query}" not found — run \`elitea-cli credentials list\``);
-  throw notFoundError(`Credential "${query}" matches several: ${pick.map((c) => `${c.elitea_title} (${c.id})`).join(", ")} — use the id`);
+  if (hits.length === 1) return hits[0]!;
+  if (hits.length === 0) throw notFoundError(`Credential "${query}" not found — run \`elitea-cli credentials list\``);
+  // Ids are unique per project only (#7818): the same id from two projects is never guessed.
+  const byId = hits.every((c) => String(c.id) === query.trim());
+  if (!byId) {
+    // A title in several projects: the platform's own lookup order decides (project, personal, shared).
+    const best = Math.min(...hits.map((c) => LEVEL[scope(s, c)]));
+    const first = hits.filter((c) => LEVEL[scope(s, c)] === best);
+    if (first.length === 1) return first[0]!;
+  }
+  throw notFoundError(`Credential "${query}" matches several: ${hits.map((c) => candidate(s, c)).join(", ")} — name it by its title or uuid`);
 }
 
-/** Writes go to the credential's own project: a shared one lives in the public project. */
+/** Writes go to the credential's own project: a personal one to the personal project; a shared one is refused. */
 function ownProject(s: Session, c: Credential, verb: string): number {
-  if (c.project_id === s.projectId) return s.projectId;
+  if (c.project_id === s.projectId || c.project_id === s.personalProjectId) return c.project_id;
   throw new CliError(
     `${titleOf(c)} (${c.id}) is shared from project ${c.project_id}; ${verb} it there: elitea-cli credentials ${verb} ${c.id} -p ${c.project_id}`,
     EXIT.denied,
@@ -162,11 +192,10 @@ export async function listCommand(opts: CredentialOptions & { inFolder?: string 
     filter && !filter.none ? s.client.listCredentials(s.projectId, { type: opts.type, ids: idsOf(filter) }) : visible(s, opts.type),
     format === "text" ? folderColumn(s.client, s.projectId, "credential") : Promise.resolve(undefined),
   ]);
-  const rows = keepRows(listed, filter);
-  const user = await s.client.getUser().catch(() => undefined);
-  const personal = user?.personal_project_id;
+  // Folders are this project's: a credential of another project is in none of them.
+  const rows = listed.filter((c) => c.project_id !== s.projectId || keepRows([c], filter).length > 0);
   if (format !== "text") {
-    printData(format, rows.map((c) => ({ ...maskCredential(c, secretsOf(typeOf(s, c.type), c.data)), scope: scopeOf(c, s.projectId, personal), status: statusOf(c) })));
+    printData(format, rows.map((c) => ({ ...maskCredential(c, secretsOf(typeOf(s, c.type), c.data)), scope: scope(s, c), status: statusOf(c) })));
     return;
   }
   if (column?.down && rows.length) console.error(FOLDERS_DOWN);
@@ -176,7 +205,7 @@ export async function listCommand(opts: CredentialOptions & { inFolder?: string 
       { header: "ID", value: (c) => c.id },
       { header: "TITLE", value: (c) => c.elitea_title },
       { header: "TYPE", value: (c) => c.type },
-      { header: "SCOPE", value: (c) => scopeOf(c, s.projectId, personal) },
+      { header: "SCOPE", value: (c) => scope(s, c) },
       { header: "STATUS", value: (c) => statusOf(c) },
       { header: "NAME", value: (c) => c.label ?? "", flex: true },
       // A shared credential lives in another project: it is in none of this project's folders.
@@ -185,6 +214,11 @@ export async function listCommand(opts: CredentialOptions & { inFolder?: string 
     format,
     "credentials",
   );
+  const ids = rows.map((c) => c.id);
+  const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
+  if (twice.length) {
+    console.error(`${twice.length > 1 ? `Ids ${twice.join(", ")} are` : `Id ${twice[0]} is`} used in more than one project: name such a credential by its title or uuid`);
+  }
 }
 
 /** Human view: every field, secret ones as ****; fields the schema doesn't know as returned. */
@@ -219,10 +253,7 @@ export async function getCommand(query: string | undefined, opts: CredentialOpti
   const masked = maskCredential(c, secretsOf(type, c.data));
   const signIn = needsSignIn(type, c);
   if (format !== "text") printData(format, masked);
-  else {
-    const user = await s.client.getUser().catch(() => undefined);
-    for (const line of formatCredential(masked, type, scopeOf(c, s.projectId, user?.personal_project_id))) console.log(line);
-  }
+  else for (const line of formatCredential(masked, type, scope(s, c))) console.log(line);
   if (signIn) console.error(signInText(s, c));
 }
 
@@ -295,6 +326,17 @@ function report(format: OutputFormat, c: Credential, secrets: string[], sentence
   else console.log(sentence);
 }
 
+/**
+ * `shared: true` shares a credential only in the public project, where admins keep the credentials
+ * every project can use (#7818). Elsewhere EliteA stores the flag and shares nothing: refused.
+ */
+export const SHARED_ONLY_PUBLIC = (source: string, projectId: number) =>
+  `${source}: shared: true works only in the public project, where admins share credentials with every project; in project ${projectId} it shares nothing. Remove it: the credential is usable in this project as it is`;
+
+function checkShared(s: Session, file: CredentialFile, source: string): void {
+  if (file.shared === true && s.projectId !== PUBLIC_PROJECT_ID) throw usageError(SHARED_ONLY_PUBLIC(source, s.projectId));
+}
+
 export const CHANGED_BY_SOMEONE = (title: string) => `${title} was changed by someone else; run the command again`;
 
 /** AC-8: refusals print the platform's text unchanged; 400/409 → exit 6, 403 → story 02 AC-8 (exit 4). */
@@ -345,6 +387,7 @@ export async function createCommand(opts: CredentialOptions): Promise<void> {
   const { file, source } = await readFileFor(opts);
   if (!file.elitea_title) throw usageError(`${source}: elitea_title is missing (the credential's unique id, letters, digits and _)`);
   const s = await session(opts);
+  checkShared(s, file, source);
   const type = requireType(s, file.type, source);
   // No schema: a field whose name looks secret is treated as one, so no value slips through a file.
   const secrets = secretsOf(type, file.data);
@@ -384,6 +427,7 @@ export async function updateCommand(query: string, opts: CredentialOptions): Pro
   const format = parseFormat(opts);
   const { file, source } = await readFileFor(opts);
   const s = await session(opts);
+  checkShared(s, file, source);
   const found = await resolveCredential(s, query, "update");
   const projectId = ownProject(s, found, "update");
   const stored = await s.client.getCredential(projectId, found.id);
@@ -424,7 +468,8 @@ export async function testCommand(query: string, opts: CredentialOptions): Promi
   const type = typeOf(s, c.type);
   secretsOf(type, c.data);
   if (type && type.has_test_connection === false) throw usageError(`${c.type} credentials have no connection check`);
-  const result = await s.client.checkCredential(s.projectId, c);
+  // A personal credential is checked in the personal project, where it lives.
+  const result = await s.client.checkCredential(c.project_id === s.personalProjectId ? c.project_id : s.projectId, c);
   if (format !== "text") printData(format, { credential: { id: c.id, title: c.elitea_title, type: c.type }, ...result });
   else if (result.ok) console.log("Connection OK");
   else console.log(`Connection failed: ${result.message ?? "no reason given"}`);

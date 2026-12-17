@@ -990,7 +990,7 @@ credentialCommon(credentials.command("types").description("List credential types
   .addHelpText("after", "\nExamples:\n  elitea-cli credentials types\n  elitea-cli credentials types --type jira -o json")
   .action(credentialTypesCommand);
 
-credentialCommon(credentials.command("list").description("List credentials of the project and those shared with it (no connection check)"))
+credentialCommon(credentials.command("list").description("List credentials of the project, your personal ones and those shared with it (no connection check)"))
   .option("--type <type>", "only credentials of this type")
   .option("--in-folder <folder>", IN_FOLDER_HELP)
   .option("-o, --output <format>", OUTPUT_HELP)
@@ -1005,9 +1005,10 @@ credentialCommon(credentials.command("get").argument("[credential]", "credential
   .action(credentialGetCommand);
 
 const CREDENTIAL_FILE_HELP = `
-The file uses EliteA's shape: {elitea_title, label, type, shared, data: {…}}. Leave secret fields
+The file uses EliteA's shape: {elitea_title, label, type, data: {…}}. Leave secret fields
 out of the file; give them with --secret <field> or --secret-env <field>=<VAR>. A secret value is
-never accepted on the command line (it would land in the shell history).`;
+never accepted on the command line (it would land in the shell history). shared: true works only
+in the public project, where admins share credentials with every project.`;
 
 credentialCommon(credentials.command("create").description("Create a credential from a YAML or JSON file"))
   .option("-f, --file <path>", "the credential; - reads stdin")
@@ -1460,7 +1461,7 @@ runOptions(
   .option("--to <agent>", "the agent to answer (id or name) when the chat has several")
   .addHelpText(
     "after",
-    `\nA chat with a reply still being written is refused (exit 6) and nothing is sent.\n\nExamples:\n  id=$(elitea-cli agents run Reviewer -f diff.txt --no-wait -q)\n  elitea-cli chats send "$id" "And the tests?" -o json | jq -r .answer\n  elitea-cli chats send 1234 -f question.md --to "Code reviewer"\n${RUN_EXIT_HELP}`,
+    `\nA chat with a reply still being written is refused (exit 6) and nothing is sent; one that waits\nfor an approval or a sign-in is refused with exit 8 (answer it in EliteA first).\n\nExamples:\n  id=$(elitea-cli agents run Reviewer -f diff.txt --no-wait -q)\n  elitea-cli chats send "$id" "And the tests?" -o json | jq -r .answer\n  elitea-cli chats send 1234 -f question.md --to "Code reviewer"\n${RUN_EXIT_HELP}`,
   )
   .action(async (id: string, message: string | undefined, opts) => {
     process.exitCode = await chatSendCommand(id, message, opts);

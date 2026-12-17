@@ -292,7 +292,9 @@ and cannot be read back. Never ask the user to paste a secret into the conversat
 write one into a file or a command line. To create or change one, write the non-secret fields to a
 temp file and give the user the command to run themselves, with the secret from their environment:
 \`elitea-cli credentials create -f <file> --secret-env <field>=<ENV_VAR>\`. \`credentials test
-<cred>\` checks the connection (exit 1 = failed; show the reason).
+<cred>\` checks the connection (exit 1 = failed; show the reason). \`scope\` is project, personal or
+shared; ids are unique per project only, so name a credential by title or uuid when an id repeats.
+Leave \`shared\` out of a file: only the public project's admins share credentials.
 
 ## Toolkits
 
@@ -390,7 +392,8 @@ Every run creates a chat; chats take the **numeric** id (\`conversation_id\` of 
 - \`elitea-cli chats show <id> -o json [--last N | --all]\` → \`[{author, created_at, text,
   is_streaming}]\`, oldest first (default the last 20). Use it to pick up a \`--no-wait\` run.
 - \`elitea-cli chats send <id> "<message>" -o json [--to <agent>]\` continues a chat: the same output
-  and exit codes as \`agents run\`. Exit 6 "still running" → wait, then \`chats show\`.
+  and exit codes as \`agents run\`. Exit 6 "still running" → wait, then \`chats show\`. Exit 8 "waiting
+  for input" → nothing was sent: the user answers the approval or sign-in in EliteA first.
 - \`elitea-cli chats delete <id> --yes\`: only after the user confirmed these exact chats.
 
 ## Artifacts
