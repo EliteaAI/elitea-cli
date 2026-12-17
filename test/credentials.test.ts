@@ -129,7 +129,7 @@ function world() {
   return {
     rows: [
       row(1, { elitea_title: "jira_el", label: "Jira EL", status_ok: true, data: { base_url: "https://jira.test", username: "ada", api_key: "{{secret.jira_el_api_key}}" } }),
-      row(2, { elitea_title: "teams_main", label: "Teams", type: "teams", status_logs: "boom", data: { client_id: "abc", client_secret: "{{secret.t_cs}}" } }),
+      row(2, { elitea_title: "teams_main", label: "Teams", type: "teams", status_logs: "boom", data: { client_id: "abc", client_secret: "{{secret.t_cs}}", oauth_discovery_endpoint: "https://login.microsoftonline.com/t/v2.0" } }),
       row(3, { elitea_title: "jira_staging", label: "Jira staging", data: { base_url: "https://staging.test" } }),
     ],
     shared: [row(50, { project_id: PUBLIC, elitea_title: "public_jira", label: "Public Jira", shared: true, data: { base_url: "https://pub.test" } })],
@@ -448,6 +448,25 @@ describe("get (AC-3, AC-11)", () => {
     expect(needsSignIn(types[0], w.rows[0]!)).toBe(false);
   });
 
+  it("sign-in by the platform's rule: set up for one and not signed in (#7818)", () => {
+    // Jira gained "Sign in with Atlassian": its schema has refresh_token, but a key or a token signs nothing in.
+    const jira: CredentialType = structuredClone(types[0]!);
+    (jira.config_schema.properties!.data!.properties as Record<string, unknown>).refresh_token = { anyOf: [{ format: "password", type: "string" }, { type: "null" }], hidden: true };
+    const c = (type: string, data: Record<string, unknown>) => ({ ...w.rows[0]!, type, data });
+    expect(needsSignIn(jira, c("jira", { base_url: "https://j", api_key: "****", saved_login: false }))).toBe(false);
+    expect(needsSignIn(jira, c("jira", { base_url: "https://j", token: "****", saved_login: false }))).toBe(false);
+    expect(needsSignIn(jira, c("jira", { base_url: "https://j", oauth_app_id: "app", saved_login: false }))).toBe(true);
+    expect(needsSignIn(jira, c("jira", { base_url: "https://j", oauth_app_id: "app", saved_login: true }))).toBe(false);
+    // Microsoft: Default app and Custom app sign in; App-only (client secret) does not.
+    expect(needsSignIn(types[1], c("teams", { oauth_app_id: "app", saved_login: false }))).toBe(true);
+    expect(needsSignIn(types[1], c("teams", { client_id: "a", oauth_discovery_endpoint: "https://login.microsoftonline.com/t", saved_login: true }))).toBe(false);
+    expect(needsSignIn(types[1], c("sharepoint", { site_url: "https://s", client_id: "a", client_secret: "****", saved_login: false }))).toBe(false);
+    // Dataverse signs in with a tenant and a Dynamics URL.
+    const dv = { ...structuredClone(types[1]!), type: "dataverse" };
+    expect(needsSignIn(dv, c("dataverse", { url: "https://org.crm4.dynamics.com", tenant_id: "t", saved_login: false }))).toBe(true);
+    expect(needsSignIn(dv, c("dataverse", { url: "https://example.com", tenant_id: "t" }))).toBe(false);
+  });
+
   it("a shared credential is read from its own project", async () => {
     await getCommand("public_jira", { output: "json" });
     expect(calls.some((c) => c.path === `${CFG}/configuration/${PUBLIC}/50`)).toBe(true);
@@ -653,7 +672,7 @@ describe("create refusals (AC-8, AC-12)", () => {
   });
 
   it("an OAuth type can be created; the sign-in is not done by the CLI (AC-11)", async () => {
-    const path = await file("t.yaml", "elitea_title: t2\ntype: teams\ndata:\n  client_id: abc\n");
+    const path = await file("t.yaml", "elitea_title: t2\ntype: teams\ndata:\n  client_id: abc\n  oauth_discovery_endpoint: https://login.microsoftonline.com/t/v2.0\n");
     await createCommand({ file: path });
     expect(logs[0]).toBe("Created credential t2 (100)");
     expect(errors.join("\n")).toContain("Sign-in required: open ELITEA → Credentials → t2 to sign in");
