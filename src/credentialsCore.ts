@@ -279,11 +279,14 @@ function mergeData(base: Doc, changes: Doc): Doc {
   return base;
 }
 
-/** SCOPE in `credentials list` (AC-2, AC-12). */
-export function scopeOf(credential: Credential, projectId: number, personalProjectId: number | undefined): "project" | "personal" | "shared" {
-  if (credential.project_id !== projectId) return "shared";
-  if (credential.shared) return "shared";
-  return projectId === personalProjectId ? "personal" : "project";
+/**
+ * SCOPE in `credentials list` (AC-2, AC-12), by the project the credential lives in: this one,
+ * the user's personal project, or another (the public project shares its credentials with every
+ * project). The `shared` flag is not looked at: outside the public project it shares nothing (#7818).
+ */
+export function scopeOf(credential: Pick<Credential, "project_id">, projectId: number, personalProjectId: number | undefined): "project" | "personal" | "shared" {
+  if (credential.project_id === projectId) return projectId === personalProjectId ? "personal" : "project";
+  return credential.project_id === personalProjectId ? "personal" : "shared";
 }
 
 /** STATUS in `credentials list`: the stored result of the last check; no check is run (AC-2). */
@@ -302,12 +305,16 @@ export function needsSignIn(type: CredentialType | undefined, credential: Creden
   return !hasValue(credential.data?.refresh_token);
 }
 
-/** Exact id, exact title, title case-insensitively, then label; ambiguity is reported by the caller. */
+/**
+ * Exact id, uuid, exact title, title case-insensitively, then label; ambiguity is reported by the
+ * caller. Ids are unique per project only: the same id can come back from several projects.
+ */
 export function findCredentials(rows: Credential[], query: string): Credential[] {
   const q = query.trim();
   const lower = q.toLowerCase();
   for (const match of [
     (c: Credential) => String(c.id) === q,
+    (c: Credential) => c.uuid === q,
     (c: Credential) => c.elitea_title === q,
     (c: Credential) => c.elitea_title.toLowerCase() === lower,
     (c: Credential) => c.label === q,

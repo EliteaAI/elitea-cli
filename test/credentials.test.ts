@@ -133,6 +133,8 @@ function world() {
       row(3, { elitea_title: "jira_staging", label: "Jira staging", data: { base_url: "https://staging.test" } }),
     ],
     shared: [row(50, { project_id: PUBLIC, elitea_title: "public_jira", label: "Public Jira", shared: true, data: { base_url: "https://pub.test" } })],
+    /** The user's personal project (#7818): listed in the team project too. */
+    personal: [row(70, { project_id: PERSONAL, elitea_title: "my_jira", label: "My Jira", data: { base_url: "https://mine.test" } })],
     nextId: 100,
     /** The next write fails with this status and body. */
     refuse: undefined as undefined | { status: number; body: unknown },
@@ -157,14 +159,14 @@ function serve() {
     let m: RegExpMatchArray | null;
 
     if (path === "/api/v2/auth/user/") return json({ id: 7, name: "Ada", email: "ada@a.test", personal_project_id: PERSONAL });
-    if (path === `${CFG}/available/${P}`) {
+    if (path === `${CFG}/available/${P}` || path === `${CFG}/available/${PERSONAL}`) {
       const sections = url.searchParams.getAll("section");
       return json(types.filter((t) => sections.length === 0 || sections.includes(t.section)));
     }
-    if (path === `${CFG}/configurations/${P}` && method === "GET") {
+    if ((m = path.match(new RegExp(`^${CFG}/configurations/(${P}|${PERSONAL})$`))) && method === "GET") {
       const type = url.searchParams.getAll("type");
       const filter = (rows: Credential[]) => rows.filter((r) => type.length === 0 || type.includes(r.type));
-      const own = filter(w.rows);
+      const own = filter(Number(m[1]) === PERSONAL ? w.personal : w.rows);
       const offset = Number(url.searchParams.get("offset") ?? 0);
       const limit = Number(url.searchParams.get("limit") ?? 20);
       const out: Record<string, unknown> = { total: own.length, items: own.slice(offset, offset + limit), offset, limit };
@@ -189,7 +191,7 @@ function serve() {
       return json(created);
     }
     if ((m = path.match(new RegExp(`^${CFG}/configuration/(\\d+)/(\\d+)$`)))) {
-      const rows = Number(m[1]) === PUBLIC ? w.shared : w.rows;
+      const rows = Number(m[1]) === PUBLIC ? w.shared : Number(m[1]) === PERSONAL ? w.personal : w.rows;
       const row = rows.find((r) => String(r.id) === m![2]);
       if (!row) return json({ error: "Configuration not found" }, 404);
       if (method === "GET") {
@@ -210,10 +212,11 @@ function serve() {
       }
       if (method === "DELETE") {
         w.rows = w.rows.filter((r) => r !== row);
+        w.personal = w.personal.filter((r) => r !== row);
         return new Response(null, { status: 204 });
       }
     }
-    if ((m = path.match(new RegExp(`^${CFG}/check_connection/${P}/(\\w+)$`))) && method === "POST") {
+    if ((m = path.match(new RegExp(`^${CFG}/check_connection/(?:${P}|${PERSONAL})/(\\w+)$`))) && method === "POST") {
       return json(w.check.body, w.check.status);
     }
     // #7997: the folder service answers (no folders) so the FOLDER column is empty, not "?".
@@ -345,6 +348,7 @@ describe("list (AC-2, AC-12)", () => {
   it("no rows → 'No credentials found' (story 02 AC-6), exit 0", async () => {
     w.rows = [];
     w.shared = [];
+    w.personal = [];
     await listCommand({});
     expect(errors).toContain("No credentials found");
     expect(logs).toEqual([]);
@@ -363,12 +367,44 @@ describe("list (AC-2, AC-12)", () => {
     expect(rows[0]).toMatchObject({ scope: "project", status: "ok" });
   });
 
-  it("scope: personal project and shared rows", () => {
-    const c = { project_id: PERSONAL, shared: false } as Credential;
-    expect(scopeOf(c, PERSONAL, PERSONAL)).toBe("personal");
-    expect(scopeOf(c, P, PERSONAL)).toBe("shared");
-    expect(scopeOf({ ...c, project_id: P, shared: true }, P, PERSONAL)).toBe("shared");
+  it("scope by the project the credential lives in; the shared flag alone shares nothing (#7818)", () => {
+    expect(scopeOf({ project_id: PERSONAL }, PERSONAL, PERSONAL)).toBe("personal");
+    expect(scopeOf({ project_id: PERSONAL }, P, PERSONAL)).toBe("personal");
+    expect(scopeOf({ project_id: PUBLIC }, P, PERSONAL)).toBe("shared");
+    expect(scopeOf({ project_id: P, shared: true } as Credential, P, PERSONAL)).toBe("project");
+    expect(scopeOf({ project_id: 77 }, P, undefined)).toBe("shared");
     expect(statusOf({ status_ok: false, status_logs: "" })).toBe("unknown");
+  });
+
+  it("a team project lists the user's personal credentials, between its own and the shared ones (#7818)", async () => {
+    await listCommand({});
+    const titles = logs.filter((l) => /^\d/.test(l)).map((l) => l.split(/\s{2,}/)[1]);
+    expect(titles).toEqual(["jira_el", "teams_main", "jira_staging", "my_jira", "public_jira"]);
+    expect(logs.find((l) => l.includes("my_jira"))!.split(/\s{2,}/)[3]).toBe("personal");
+    expect(calls.find((c) => c.path === `${CFG}/configurations/${PERSONAL}`)!.query.get("include_shared")).toBeNull();
+  });
+
+  it("--type filters the personal list too; the personal project itself is not read twice", async () => {
+    await listCommand({ type: "teams", output: "json" });
+    expect(calls.find((c) => c.path === `${CFG}/configurations/${PERSONAL}`)!.query.getAll("type")).toEqual(["teams"]);
+    calls = [];
+    logs = [];
+    process.env.ELITEA_CLI_PROJECT = String(PERSONAL);
+    await listCommand({ output: "json" });
+    expect(calls.filter((c) => c.path === `${CFG}/configurations/${PERSONAL}`)).toHaveLength(2); // own pages + shared page
+    expect(JSON.parse(logs.join("")).map((r: { scope: string }) => r.scope)).toEqual(["personal", "shared"]);
+  });
+
+  it("an id used in two projects is named on stderr", async () => {
+    w.personal[0]!.id = 1;
+    await listCommand({});
+    expect(errors).toContain("Id 1 is used in more than one project: name such a credential by its title or uuid");
+  });
+
+  it("--in-folder none keeps personal and shared rows: they are in none of this project's folders", async () => {
+    w.personal[0]!.folder_id = 3;
+    await listCommand({ inFolder: "none", output: "json" });
+    expect(JSON.parse(logs.join("")).map((r: Credential) => r.elitea_title)).toContain("my_jira");
   });
 });
 
@@ -415,6 +451,34 @@ describe("get (AC-3, AC-11)", () => {
   it("a shared credential is read from its own project", async () => {
     await getCommand("public_jira", { output: "json" });
     expect(calls.some((c) => c.path === `${CFG}/configuration/${PUBLIC}/50`)).toBe(true);
+  });
+
+  it("a personal credential is found from a team project and read from the personal one (#7818)", async () => {
+    await getCommand("my_jira", {});
+    expect(calls.some((c) => c.path === `${CFG}/configuration/${PERSONAL}/70`)).toBe(true);
+    expect(logs).toContain("Scope:   personal");
+  });
+
+  it("an id in two projects is never guessed: exit 5 with each title and uuid (#7818)", async () => {
+    w.shared[0]!.id = 1; // the public project's 1 and this project's 1
+    const err = await failure(getCommand("1", {}));
+    expect(exitCodeOf(err)).toBe(EXIT.notFound);
+    expect(err!.message).toBe(
+      'Credential "1" matches several: jira_el (id 1, project, uuid uuid-1), public_jira (id 1, shared from project 1, uuid uuid-50) — name it by its title or uuid',
+    );
+    await getCommand("uuid-50", { output: "json" });
+    expect(JSON.parse(logs.join("")).elitea_title).toBe("public_jira");
+  });
+
+  it("a title in several projects resolves as EliteA does: project, then personal, then shared", async () => {
+    w.personal[0]!.elitea_title = "jira_el";
+    w.shared[0]!.elitea_title = "jira_el";
+    await getCommand("jira_el", { output: "json" });
+    expect(JSON.parse(logs.join("")).project_id).toBe(P);
+    w.rows = w.rows.filter((r) => r.elitea_title !== "jira_el");
+    logs = [];
+    await getCommand("jira_el", { output: "json" });
+    expect(JSON.parse(logs.join("")).project_id).toBe(PERSONAL);
   });
 });
 
@@ -517,6 +581,24 @@ describe("files and secrets (AC-4…AC-6)", () => {
 });
 
 describe("create refusals (AC-8, AC-12)", () => {
+  it("shared: true outside the public project → exit 2, nothing sent (#7818)", async () => {
+    const path = await file("c.yaml", `${JIRA_FILE}shared: true\n`);
+    const err = await failure(createCommand({ file: path }));
+    expect(exitCodeOf(err)).toBe(EXIT.usage);
+    expect(err!.message).toBe(
+      `${path}: shared: true works only in the public project, where admins share credentials with every project; in project ${P} it shares nothing. Remove it: the credential is usable in this project as it is`,
+    );
+    expect(writes()).toEqual([]);
+    const upd = await failure(updateCommand("jira_el", { file: await file("u.yaml", "shared: true\n") }));
+    expect(exitCodeOf(upd)).toBe(EXIT.usage);
+    expect(writes()).toEqual([]);
+  });
+
+  it("shared: false is sent as given", async () => {
+    await createCommand({ file: await file("c.yaml", `${JIRA_FILE}shared: false\n`) });
+    expect(writes()[0]!.body).toMatchObject({ shared: false });
+  });
+
   it("a duplicate title: the platform's text, exit 6", async () => {
     const path = await file("c.yaml", JIRA_FILE.replace("jira_new", "jira_el"));
     const err = await failure(createCommand({ file: path }));
@@ -653,6 +735,12 @@ describe("update (AC-7)", () => {
     expect(exitCodeOf(await failure(updateCommand("jira_el", { file: await file("u.yaml", "type: teams\n") })))).toBe(EXIT.usage);
   });
 
+  it("a personal credential listed in a team project is changed in the personal project (#7818)", async () => {
+    await updateCommand("my_jira", { file: await file("u.yaml", "label: Mine\n") });
+    expect(writes().map((c) => `${c.method} ${c.path}`)).toEqual([`PUT ${CFG}/configuration/${PERSONAL}/70`]);
+    expect(w.personal[0]!.label).toBe("Mine");
+  });
+
   it("a shared credential from another project is changed there, exit 4", async () => {
     const err = await failure(updateCommand("public_jira", { file: await file("u.yaml", "label: x\n") }));
     expect(exitCodeOf(err)).toBe(EXIT.denied);
@@ -695,6 +783,11 @@ describe("test (AC-9)", () => {
     expect(exitCodeOf(err)).toBe(EXIT.denied);
   });
 
+  it("a personal credential is checked in the personal project (#7818)", async () => {
+    expect(await testCommand("my_jira", {})).toBe(EXIT.ok);
+    expect(writes()[0]!.path).toBe(`${CFG}/check_connection/${PERSONAL}/jira`);
+  });
+
   it("-o json: {ok, message, credential}", async () => {
     await testCommand("1", { output: "json" });
     expect(JSON.parse(logs.join(""))).toMatchObject({ ok: true, credential: { id: 1, title: "jira_el", type: "jira" } });
@@ -702,6 +795,11 @@ describe("test (AC-9)", () => {
 });
 
 describe("delete (AC-10, AC-10a)", () => {
+  it("a personal credential is deleted in the personal project (#7818)", async () => {
+    await deleteCommand("my_jira", { yes: true });
+    expect(writes().map((c) => `${c.method} ${c.path}`)).toEqual([`DELETE ${CFG}/configuration/${PERSONAL}/70`]);
+  });
+
   it("confirms, deletes, and list no longer shows it", async () => {
     tty(true);
     prompts.answers = [true];
