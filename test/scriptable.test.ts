@@ -14,7 +14,7 @@ import { AccessDeniedError, AuthError, EliteaClient, EliteaError, FirewallBlocke
 import { CliError, EXIT, errorJson, exitCodeOf } from "../src/errors.js";
 import { claimStdin, confirmDestructive } from "../src/interaction.js";
 import { defaultFormat, parseFormat, printQuiet, render } from "../src/output.js";
-import { parseErrorBody } from "../src/platformError.js";
+import { isFirewallPage, parseErrorBody } from "../src/platformError.js";
 import { MASK, redactBody, redactPath, redactValue, scrub } from "../src/redact.js";
 
 const TOKEN = "tok-0123456789abcdef";
@@ -84,6 +84,11 @@ describe("platform error messages (AC-7d…AC-12)", () => {
     expect(parseErrorBody(JSON.stringify({ message: "Only text" }))).toMatchObject({ text: "Only text" });
     expect(parseErrorBody("x".repeat(500)).text).toHaveLength(300);
     for (const html of ["<html>x", "\n<!doctype html>\n<html>x", "<!-- a --><!DOCTYPE HTML PUBLIC>x"]) expect(parseErrorBody(html).text).toBeUndefined();
+    // Linear on hostile input (CodeQL: the first version backtracked exponentially on these).
+    const started = Date.now();
+    expect(isFirewallPage("<!--" + "--><!--".repeat(50_000), new Headers())).toBe(false);
+    expect(isFirewallPage("<html>" + "<title".repeat(50_000), new Headers())).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
     expect(parseErrorBody("<b> is not allowed").text).toBe("<b> is not allowed");
     expect(parseErrorBody("", "17").retryAfter).toBe(17);
   });
