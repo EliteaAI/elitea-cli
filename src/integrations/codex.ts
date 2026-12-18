@@ -108,6 +108,37 @@ export function codexArgs(opts: { url: string; projectId: number; model: string;
 export const CODEX_PERMISSION_PROFILE = "elitea-cli";
 
 /**
+ * Reads that EliteA serves over POST (#8023): `pipelines validate`, and `indexes search|check`, which
+ * run a toolkit tool. A read command that sends anything but GET needs its path here, or Codex's
+ * proxy refuses it. `toolkits test` and `indexes run` use the second path too; the proxy can't tell
+ * them apart, so only the gate (codexGate.ts) stops those.
+ */
+export const CODEX_READ_POST_PATHS = [
+  "/api/v2/elitea_core/validate_pipeline/prompt_lib/",
+  "/api/v2/elitea_core/test_toolkit_tool/prompt_lib/",
+] as const;
+
+/**
+ * What the sandbox may send to the EliteA host (#8023). Mode `limited` refuses every POST, also the
+ * ones above, and wins over the hooks; so the mode is `full` and the hooks are the allow-list: GET
+ * anywhere, POST to the read paths, the rest is refused by the proxy. Hooks need at least one
+ * action, so `keep` strips a header nobody sends. They work on HTTPS only: on a plain http server
+ * they would refuse GET as well, so there the gate alone keeps changes out.
+ */
+function codexNetworkRules(url: URL): string[] {
+  const network = `permissions.${CODEX_PERMISSION_PROFILE}.network`;
+  const mode = `${network}.mode=${tomlString("full")}`;
+  if (url.protocol !== "https:") return [mode];
+  const hook = (methods: readonly string[], paths: readonly string[]) =>
+    `{ host = ${tomlString(url.host)}, methods = [${methods.map(tomlString).join(", ")}], path_prefixes = [${paths.map(tomlString).join(", ")}], action = ["keep"] }`;
+  return [
+    mode,
+    `${network}.mitm.actions={ keep = { strip_request_headers = ["x-elitea-cli-unused"] } }`,
+    `${network}.mitm.hooks={ read = ${hook(["GET", "HEAD", "OPTIONS"], ["/"])}, read_post = ${hook(["POST"], CODEX_READ_POST_PATHS)} }`,
+  ];
+}
+
+/**
  * The EliteA context, also as `-c` overrides only (#7928, AC-16: nothing in ~/.codex):
  * - the session context and the elitea skill as developer instructions (open question 2: Codex
  *   loads skills only from folders in CODEX_HOME, ~/.agents or the repo, so the skill is inline);
@@ -120,14 +151,14 @@ export const CODEX_PERMISSION_PROFILE = "elitea-cli";
  */
 export function codexContextArgs(opts: { url: string; developerInstructions: string }): string[] {
   const p = `permissions.${CODEX_PERMISSION_PROFILE}`;
-  const host = new URL(opts.url).host;
+  const url = new URL(opts.url);
   const overrides = [
     `developer_instructions=${tomlString(opts.developerInstructions)}`,
     `default_permissions=${tomlString(CODEX_PERMISSION_PROFILE)}`,
     `${p}.extends=${tomlString(":workspace")}`,
     `${p}.network.enabled=true`,
-    `${p}.network.mode=${tomlString("limited")}`,
-    `${p}.network.domains={ ${tomlString(host)} = "allow" }`,
+    `${p}.network.domains={ ${tomlString(url.host)} = "allow" }`,
+    ...codexNetworkRules(url),
     `shell_environment_policy.exclude=[${tomlString(CODEX_TOKEN_ENV)}]`,
   ];
   return ["--enable", "network_proxy", ...overrides.flatMap((o) => ["-c", o])];

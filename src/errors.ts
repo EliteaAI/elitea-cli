@@ -1,4 +1,4 @@
-import { AccessDeniedError, AuthError, EliteaError } from "./elitea.js";
+import { AccessDeniedError, AuthError, EliteaError, SandboxBlockedError } from "./elitea.js";
 
 /** Process exit codes (AC-7). */
 export const EXIT = {
@@ -63,6 +63,7 @@ export function exitCodeForStatus(status: number): number {
 export function exitCodeOf(err: unknown): number {
   if (err instanceof CliError) return err.exitCode;
   if (err instanceof AuthError) return EXIT.auth;
+  if (err instanceof SandboxBlockedError) return EXIT.needsApproval;
   if (err instanceof AccessDeniedError) return EXIT.denied;
   if (err instanceof EliteaError) return exitCodeForStatus(err.status);
   if ((err as Error | undefined)?.name === "ExitPromptError") return EXIT.interrupted;

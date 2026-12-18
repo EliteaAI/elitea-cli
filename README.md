@@ -1617,7 +1617,8 @@ What `launch` adds to the `claude` command line (nothing is written into `~/.cla
 - `--settings` permissions: only read commands run without a prompt (`status`, `projects`,
   `models`, `agents` / `agents list|get|versions`, `pipelines list|get|versions|validate`,
   `toolkits list|get|types|tools`, `credentials list|get|types`, `chats list|show`,
-  `schedules` / `webhooks` `list|get|history`, `env list`).
+  `schedules` / `webhooks` `list|get|history`, `indexes list|status|get|search|check`,
+  `folders list|show`, `env list`).
   Every other `elitea-cli` command asks: running or chatting with an agent (budget, write tools),
   creating, changing or deleting anything, `api`, `login`, `env`/`config` changes. There is no
   `agents:*`-style prefix, so a new verb such as `agents delete` can never run unasked;
@@ -1643,7 +1644,9 @@ the session, so you never need to name it.
 
 Read commands run at once, inside Codex's sandbox: `status`, `projects`, `models`, `env list`, and
 `list`, `get`, `versions`, `types`, `tools`, `files`, `show`, `ls` and `validate` of agents,
-pipelines, skills, toolkits, credentials, chats and artifacts. Every other command asks first:
+pipelines, skills, toolkits, credentials, chats and artifacts, `list`, `get` and `history` of
+schedules and webhooks, `list`, `status`, `get`, `search` and `check` of indexes, and `list` and
+`show` of folders. Every other command asks first:
 running or chatting with an agent, pipeline or skill, creating, changing or deleting anything,
 `api`, `login`, and `env`/`config` changes. Codex shows the command and why it wants to run it, and
 nothing happens until you approve. Inside the sandbox such a command stops with exit code 10 before
@@ -1659,7 +1662,9 @@ What `launch` adds to the `codex` command line (nothing is written into `~/.code
   (about 19 KB; `--print` shows only its size);
 - a sandbox permission profile `elitea-cli` (`-c default_permissions=…`, `-c permissions.elitea-cli.…`
   and `--enable network_proxy`): the usual workspace-write sandbox, plus network access to your
-  EliteA server only. Other hosts stay blocked as before. Codex keeps its proxy's files in
+  EliteA server only, and there only reads: every GET, plus the two POST calls behind
+  `pipelines validate` and `indexes search|check` (on an `http://` server Codex can't check the
+  path, so every call to it is open). Other hosts stay blocked as before. Codex keeps its proxy's files in
   `~/.codex/proxy/`;
 - `-c shell_environment_policy.exclude=["ELITEA_CLI_CODEX_TOKEN"]`: the model token is not visible
   to Codex's shell;
@@ -1688,7 +1693,8 @@ and server, the `elitea` skill and the `/elitea:*` commands. Ask in plain words:
 
 Read commands run at once: `status`, `projects`, `models`, `env list`, and `list`, `get`,
 `versions`, `types`, `tools`, `files`, `show`, `ls` and `validate` of agents, pipelines, skills,
-toolkits, credentials, chats and artifacts (also when piped into `head`, `grep`, `jq` and similar
+toolkits, credentials, chats and artifacts, `list`, `get` and `history` of schedules and webhooks,
+`list`, `status`, `get`, `search` and `check` of indexes, and `list` and `show` of folders (also when piped into `head`, `grep`, `jq` and similar
 filters). Every other `elitea-cli` command shows Copilot's approval prompt with the exact command,
 **every time**: running or chatting with an agent, pipeline or skill, creating, changing or deleting
 anything, `api`, `login`, and `env`/`config` changes. The prompt has no "for the session" choice, so

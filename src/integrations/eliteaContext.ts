@@ -57,7 +57,9 @@ const COPILOT_APPROVALS = `
 
 Only read commands run with no approval: \`status\`, \`projects\`, \`models\`, \`env list\`, and \`list\`,
 \`get\`, \`versions\`, \`types\`, \`tools\`, \`files\`, \`show\`, \`ls\`, \`validate\` of agents, pipelines, skills,
-toolkits, credentials, chats and artifacts, and \`list\`, \`get\`, \`history\` of schedules and webhooks. Every other elitea-cli command runs an agent, pipeline or
+toolkits, credentials, chats and artifacts, \`list\`, \`get\`, \`history\` of schedules and webhooks,
+\`list\`, \`status\`, \`get\`, \`search\`, \`check\` of indexes, and \`list\`,
+\`show\` of folders. Every other elitea-cli command runs an agent, pipeline or
 skill, changes EliteA, or writes local files: Copilot shows the user the exact command and asks
 before it runs. Give the bash call a \`description\` that names what it does and the exact item, e.g.
 "Delete EliteA chat 5821 (Release notes)".
@@ -90,8 +92,9 @@ const CODEX_APPROVALS = `
 
 Only read commands run in the sandbox with no approval: \`status\`, \`projects\`, \`models\`,
 \`env list\`, and \`list\`, \`get\`, \`versions\`, \`types\`, \`tools\`, \`files\`, \`show\`, \`ls\`, \`validate\` of
-agents, pipelines, skills, toolkits, credentials, chats and artifacts, and \`list\`, \`get\`, \`history\`
-of schedules and webhooks. Every other elitea-cli
+agents, pipelines, skills, toolkits, credentials, chats and artifacts, \`list\`, \`get\`, \`history\` of
+schedules and webhooks, \`list\`, \`status\`, \`get\`, \`search\`, \`check\` of indexes, and \`list\`,
+\`show\` of folders. Every other elitea-cli
 command runs an agent, pipeline or skill, changes EliteA, or writes local files: in the sandbox it
 exits 10 with "needs the user's approval". Run it with \`sandbox_permissions: "require_escalated"\`
 and a \`justification\` that names what it does and the exact item, e.g. "Delete EliteA chat 5821

@@ -8,11 +8,13 @@ import {
   buildCodexCatalog,
   codex,
   codexArgs,
+  CODEX_READ_POST_PATHS,
   codexContextArgs,
   codexDeveloperInstructions,
   pickTemplate,
   userDeveloperInstructions,
 } from "../src/integrations/codex.js";
+import { EliteaClient } from "../src/elitea.js";
 import { sessionContext } from "../src/integrations/eliteaContext.js";
 import { findIntegration } from "../src/integrations/registry.js";
 import type { LaunchContext } from "../src/integrations/types.js";
@@ -245,8 +247,12 @@ describe("codex", () => {
         'default_permissions="elitea-cli"',
         'permissions.elitea-cli.extends=":workspace"',
         "permissions.elitea-cli.network.enabled=true",
-        'permissions.elitea-cli.network.mode="limited"',
         'permissions.elitea-cli.network.domains={ "dev.elitea.ai" = "allow" }',
+        'permissions.elitea-cli.network.mode="full"',
+        'permissions.elitea-cli.network.mitm.actions={ keep = { strip_request_headers = ["x-elitea-cli-unused"] } }',
+        'permissions.elitea-cli.network.mitm.hooks={ ' +
+          'read = { host = "dev.elitea.ai", methods = ["GET", "HEAD", "OPTIONS"], path_prefixes = ["/"], action = ["keep"] }, ' +
+          'read_post = { host = "dev.elitea.ai", methods = ["POST"], path_prefixes = ["/api/v2/elitea_core/validate_pipeline/prompt_lib/", "/api/v2/elitea_core/test_toolkit_tool/prompt_lib/"], action = ["keep"] } }',
         'shell_environment_policy.exclude=["ELITEA_CLI_CODEX_TOKEN"]',
       ]);
     });
@@ -254,6 +260,25 @@ describe("codex", () => {
     it("allows only the EliteA host, with its port", () => {
       const args = codexContextArgs({ url: "https://elitea.example.com:8443", developerInstructions: "" });
       expect(args).toContain('permissions.elitea-cli.network.domains={ "elitea.example.com:8443" = "allow" }');
+    });
+
+    it("an http server gets no hooks: Codex's proxy would refuse GET there too (#8023)", () => {
+      const args = codexContextArgs({ url: "http://elitea.local:8080", developerInstructions: "" });
+      expect(args).toContain('permissions.elitea-cli.network.mode="full"');
+      expect(args).toContain('permissions.elitea-cli.network.domains={ "elitea.local:8080" = "allow" }');
+      expect(args.join(" ")).not.toContain("mitm");
+    });
+
+    it("the POST calls of read commands are on the sandbox's allow-list (#8023)", async () => {
+      const sent: string[] = [];
+      const client = new EliteaClient("https://x", "t", (async (url: string, init: RequestInit) => {
+        sent.push(`${init.method} ${new URL(url).pathname}`);
+        return new Response("{}");
+      }) as unknown as typeof fetch);
+      await client.validatePipeline(7, "nodes: []");
+      await client.testToolkitTool(7, { id: 1, type: "github", toolkit_name: "t", settings: {} }, "search_index", {}, 5);
+      expect(sent).toHaveLength(2);
+      for (const call of sent) expect(CODEX_READ_POST_PATHS.some((p) => call.startsWith(`POST ${p}`)), call).toBe(true);
     });
 
     it("prepare: shim on PATH, ELITEA_CLI_ENV, the skill inline, the user's args last; the token only for /llm", async () => {
