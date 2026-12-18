@@ -27,7 +27,7 @@ Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolk
 Launching Codex CLI with GPT-5.4 (environment next.elitea.ai, project 12)
 ```
 
-You need Node.js 20+, and [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1.284+,
+You need Node.js 22.21+ or 24+ (not 23: older versions can't reach EliteA from Codex's sandbox), and [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1.284+,
 [Codex CLI](https://github.com/openai/codex) 0.150.0+ (`npm install -g @openai/codex`) or
 [GitHub Copilot CLI](https://github.com/github/copilot-cli) 1.0.122+ (`npm install -g @github/copilot`;
 tested with 1.0.125).
