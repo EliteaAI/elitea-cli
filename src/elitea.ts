@@ -1,7 +1,7 @@
 import { ctx, isDebug } from "./context.js";
 import type { ApiFolderType, Folder, FolderItem } from "./foldersCore.js";
 import type { IndexRow, IndexSummary } from "./indexesCore.js";
-import { BUSY_MESSAGE, httpErrorMessage, parseErrorBody, platformText } from "./platformError.js";
+import { BUSY_MESSAGE, httpErrorMessage, isFirewallPage, parseErrorBody, platformText } from "./platformError.js";
 
 import { redactBody, redactPath, scrub, scrubAll } from "./redact.js";
 
@@ -403,6 +403,21 @@ export class SandboxBlockedError extends AccessDeniedError {
   }
 }
 
+/**
+ * A 403 from Cloudflare's firewall in front of EliteA (#8028): EliteA never got the request. Not an
+ * AccessDeniedError, whose handlers add advice about the role. Exit 4, from the status.
+ */
+export class FirewallBlockedError extends EliteaError {
+  constructor(ray?: string | null) {
+    super(
+      `Cloudflare's firewall blocked this request (HTTP 403${ray ? `, Ray ID ${ray}` : ""}); EliteA did not receive it. ` +
+        `The token and your role are not the cause${ray ? "; give the Ray ID to EliteA support" : ""}`,
+      403,
+    );
+    this.name = "FirewallBlockedError";
+  }
+}
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface RequestOptions {
@@ -571,9 +586,11 @@ export class EliteaClient {
       if (isLoginRedirect(location)) throw new AuthError();
       throw new EliteaError(`EliteA ${bare} redirected unexpectedly to ${location || "(no location)"}`, res.status);
     }
-    const err = parseErrorBody(await res.text().catch(() => ""), res.headers.get("retry-after"));
+    const raw = await res.text().catch(() => "");
+    const err = parseErrorBody(raw, res.headers.get("retry-after"));
     // Codex's proxy names its rule here (`blocked-by-method-policy`, `blocked-by-mitm-hook`, …).
     if (res.status === 403 && res.headers.get("x-proxy-error")?.startsWith("blocked-by-")) throw new SandboxBlockedError(err.text);
+    if (res.status === 403 && isFirewallPage(raw, res.headers)) throw new FirewallBlockedError(res.headers.get("cf-ray"));
     if (res.status === 503 && method !== "GET") throw new EliteaError(BUSY_MESSAGE, 503, err.code);
     const message = httpErrorMessage(res.status, bare, err, { projectId: ctx.projectId, operation: ctx.operation });
     const said = { text: platformText(err), fields: err.fields, field: err.field };

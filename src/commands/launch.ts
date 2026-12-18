@@ -10,6 +10,7 @@ import { findIntegration, integrations } from "../integrations/registry.js";
 import { repoEliteaSkill } from "../integrations/copilot.js";
 import type { Integration } from "../integrations/types.js";
 import { defaultFastModel, defaultModelFor, findModel, isAnthropicModel, isOpenAIModel } from "../models.js";
+import { isHtml } from "../platformError.js";
 import { findExecutable, mergeEnv, runForeground } from "../process.js";
 import { NoActiveEnvironmentError, NotLoggedInError, type Session, isInteractive, requireSession } from "../session.js";
 import { chooseProject } from "./project.js";
@@ -196,7 +197,7 @@ async function probe(client: EliteaClient, integration: Integration, projectId: 
     return EXIT.ok;
   }
   const text = await res.text().catch(() => "");
-  let said = text.trim().slice(0, 300);
+  let said = isHtml(text) ? "" : text.trim().slice(0, 300);
   try {
     const body = JSON.parse(text) as { error?: { message?: string; type?: string } | string };
     const e = body.error;

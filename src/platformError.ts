@@ -21,6 +21,18 @@ const CODE_RE = /^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+$/;
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
+/** An HTML page (a proxy's, a firewall's, Flask's own): never a message to print. */
+export const isHtml = (raw: string) => /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html)\b/i.test(raw);
+
+/**
+ * A 403 page of Cloudflare's own (#8028). Every EliteA response passes Cloudflare and has its
+ * `server` and `cf-ray` headers, so only the page's title or a challenge header tells them apart.
+ */
+export function isFirewallPage(raw: string, headers: Headers): boolean {
+  if (!isHtml(raw)) return false;
+  return headers.has("cf-mitigated") || /cloudflare/i.test(/<title[^>]*>([^<]*)/i.exec(raw)?.[1] ?? "");
+}
+
 function flatten(list: unknown[]): string[] {
   return list.map((e) => {
     if (!isObject(e)) return String(e);
@@ -33,7 +45,7 @@ function flatten(list: unknown[]): string[] {
 /**
  * Bodies seen on EliteA: `{"error": "<text or CODE>", "message"?, "code"?, "retry_after"?}`,
  * `{"error": {"message", "type", "code"}}` (budget refusals), Pydantic `[{loc, msg}]`, or not
- * JSON at all (first 300 characters).
+ * JSON at all (first 300 characters; an HTML page gives no text).
  */
 export function parseErrorBody(raw: string, retryAfterHeader?: string | null): PlatformError {
   const out: PlatformError = { fields: [], budget: false };
@@ -44,7 +56,7 @@ export function parseErrorBody(raw: string, retryAfterHeader?: string | null): P
   try {
     body = JSON.parse(raw);
   } catch {
-    out.text = raw.trim().slice(0, 300);
+    if (!isHtml(raw)) out.text = raw.trim().slice(0, 300);
     return out;
   }
   if (Array.isArray(body)) {
