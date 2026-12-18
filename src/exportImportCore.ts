@@ -432,6 +432,39 @@ function prepareVersions(item: Doc, out: Prepared, catalog: ModelCatalog | undef
   return versions;
 }
 
+/**
+ * The links to nested agents, in the two shapes `import_wizard` takes (#8029). `items` as prepared;
+ * only for import: a fork sends the full toolkits itself (`forkPayload`).
+ *
+ * - A toolkit item that points at the agent by uuid. Its settings must have `variables`, which the
+ *   platform's own export leaves out: without it the link is refused.
+ * - An agent linked at two or more versions: the platform reuses the first link it finds for the
+ *   agent, whatever its version, and answers 500. Those links go into the parent's `tools` by name
+ *   and version, as in a ZIP export, where the version is honoured. Not when two agents in the file
+ *   share the name: the platform would take either.
+ */
+export function prepareSubagentLinks(items: Doc[]): Doc[] {
+  const agents = items.filter((i) => i.entity === "agents");
+  const settingsOf = (link: Doc) => (isObject(link.settings) ? link.settings : {});
+  const links = items.filter((i) => i.entity === "toolkits" && i.type === "application" && settingsOf(i).import_uuid);
+  const byName = new Map<unknown, Doc>();
+  for (const link of links) {
+    const { import_uuid: agentUuid, import_version_uuid: versionUuid } = settingsOf(link);
+    if (!link.import_uuid || !links.some((l) => l !== link && settingsOf(l).import_uuid === agentUuid)) continue;
+    const agent = agents.find((a) => a.import_uuid === agentUuid);
+    const version = (asArray(agent?.versions) as Doc[]).find((v) => v.import_version_uuid === versionUuid);
+    if (!agent || !version || agents.some((a) => a !== agent && a.name === agent.name)) continue;
+    byName.set(link.import_uuid, { type: "application", name: agent.name, toolkit_name: agent.name, settings: {}, selected_tools: [], application_version: version.name });
+  }
+  return items
+    .filter((i) => !(i.entity === "toolkits" && byName.has(i.import_uuid)))
+    .map((i) => {
+      if (links.includes(i)) return { ...i, settings: { variables: [], ...settingsOf(i) } };
+      if (i.entity !== "agents" || byName.size === 0) return i;
+      return { ...i, versions: (asArray(i.versions) as Doc[]).map((v) => ({ ...v, tools: asArray(v.tools).map((t) => byName.get((t as Doc).import_uuid) ?? t) })) };
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Dry run (AC-11, AC-11a)
 // ---------------------------------------------------------------------------------------------
@@ -517,6 +550,8 @@ export interface Outcome {
   status: "imported" | "reused" | "exists";
   /** A toolkit created without its credential (`meta.import_incomplete`). */
   needsConfiguration?: boolean;
+  /** What a new agent was created without: "sub-agent 'X'", "toolkit 'Y'" (#8029). */
+  without?: string[];
 }
 
 export interface Failure {
@@ -532,12 +567,18 @@ export interface ImportReport {
   total: number;
 }
 
+/** The agent exists, but one of its toolkits could not be linked (rpc/import_wizzard.py). */
+const UNLINKED_RE = /can not be bound with toolkit_import_uuid='([^']+)'|^Can not bind toolkit_id=(\d+) /;
 const REUSED_RE = /^(?:Embedded toolkit|Toolkit) "(.*)" already exists in project and was reused \(existing toolkit ID: (\d+)\)/;
 const KIND_OF_ENTITY: Record<string, Outcome["kind"]> = { agents: "agent", toolkits: "toolkit", skills: "skill" };
 
 function itemName(item: Doc | undefined): string {
   return str(item?.name) ?? str(item?.toolkit_name) ?? str(item?.type) ?? "(unnamed)";
 }
+
+/** A toolkit of type `application` is a link to a nested agent, not a toolkit to the user. */
+const isLink = (item: Doc | undefined) => item?.type === "application";
+const LINK_KIND = "sub-agent link";
 
 function entryKind(entity: string, row: Doc | undefined, sent: Doc | undefined): Outcome["kind"] {
   if (entity !== "agents") return KIND_OF_ENTITY[entity] ?? "toolkit";
@@ -557,6 +598,10 @@ export function classifyAnswer(answer: ImportAnswer, sent: Doc[]): ImportReport 
   const failures: Failure[] = [];
   const reusedIds = new Set<number>();
   const reusedIndex = new Set<number>();
+  const created = (asArray(answer.result?.agents) as Doc[]).filter(isObject);
+  /** Index of a created agent → what it lacks. */
+  const without = new Map<unknown, Set<string>>();
+  const lacks = (index: unknown, what: string) => without.set(index, (without.get(index) ?? new Set()).add(what));
 
   for (const [entity, list] of Object.entries(answer.errors ?? {})) {
     for (const raw of asArray(list)) {
@@ -574,9 +619,36 @@ export function classifyAnswer(answer: ImportAnswer, sent: Doc[]): ImportReport 
         continue;
       }
       if (/^Duplicate embedded toolkit /.test(msg)) continue; // the same toolkit twice in one file: made once
-      const kind = KIND_OF_ENTITY[entity] ?? entity.replace(/s$/, "");
+      const unlinked = entity === "agents" && created.some((a) => a.index === index) ? UNLINKED_RE.exec(msg) : null;
+      if (unlinked) {
+        const toolkitIndex = unlinked[1]
+          ? sent.findIndex((i) => i.entity === "toolkits" && i.import_uuid === unlinked[1])
+          : (asArray(answer.result?.toolkits) as Doc[]).find((t) => String(t.id) === unlinked[2])?.index;
+        const toolkit = typeof toolkitIndex === "number" ? sent[toolkitIndex] : undefined;
+        if (toolkit) {
+          lacks(index, `${isLink(toolkit) ? "sub-agent" : "toolkit"} '${itemName(toolkit)}'`);
+          // The toolkit's own error says why; a link that failed by itself has only this one.
+          const hasOwnError = (asArray(answer.errors?.toolkits) as Doc[]).some((e) => e.index === toolkitIndex && !REUSED_RE.test(String(e.msg)));
+          if (!hasOwnError) failures.push({ kind: isLink(toolkit) ? LINK_KIND : "toolkit link", name: itemName(toolkit), reason: msg });
+          continue;
+        }
+      }
+      const kind = entity === "toolkits" && isLink(sentItem) ? LINK_KIND : (KIND_OF_ENTITY[entity] ?? entity.replace(/s$/, ""));
       const name = sentItem ? itemName(sentItem) : "";
       failures.push({ kind: kind === "agent" && sentItem && isPipelineItem(sentItem) ? "pipeline" : kind, name, reason: msg });
+    }
+  }
+
+  // A link by name (a ZIP export, prepareSubagentLinks) to an agent that was not imported is
+  // dropped by the platform without an error.
+  const createdNames = new Set(created.map((a) => a.name));
+  for (const { index } of created) {
+    const item = typeof index === "number" ? sent[index] : undefined;
+    for (const tool of asArray(item?.versions).flatMap((v) => asArray((v as Doc).tools)) as Doc[]) {
+      if (!isLink(tool) || tool.import_uuid || createdNames.has(tool.name || tool.toolkit_name)) continue;
+      const what = `sub-agent '${itemName(tool)}'`;
+      if (!without.get(index)?.has(what)) failures.push({ kind: LINK_KIND, name: itemName(tool), reason: "the sub-agent was not imported" });
+      lacks(index, what);
     }
   }
 
@@ -595,6 +667,7 @@ export function classifyAnswer(answer: ImportAnswer, sent: Doc[]): ImportReport 
         id,
         status: "imported",
         ...(meta.import_incomplete ? { needsConfiguration: true } : {}),
+        ...(entity === "agents" && without.has(index) ? { without: [...without.get(index)!] } : {}),
       });
     }
   }
@@ -625,7 +698,7 @@ export function resultLines(report: ImportReport, opts: { verb?: string; project
   const kinds = { agent: 0, pipeline: 0, toolkit: 1, skill: 2 } as const;
   const sorted = [...report.outcomes].sort((a, b) => order[a.status] - order[b.status] || kinds[a.kind] - kinds[b.kind]);
   for (const o of sorted) {
-    if (o.status === "imported") lines.push(`${verb}: ${o.kind} '${o.name}'${idText(o.id)}`);
+    if (o.status === "imported") lines.push(`${verb}${o.without ? ` without ${o.without.join(", ")}` : ""}: ${o.kind} '${o.name}'${idText(o.id)}`);
     else if (o.status === "reused") lines.push(`Reused: toolkit '${o.name}'${idText(o.id)} already in the project`);
     else lines.push(`Already in ${opts.project ?? "the project"}: ${o.kind} '${o.name}'${idText(o.id)}`);
   }
