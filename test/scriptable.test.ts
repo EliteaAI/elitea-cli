@@ -10,7 +10,7 @@ import { configGetCommand, configListCommand, configSetCommand } from "../src/co
 import { parseTimeout } from "../src/commands/run.js";
 import { loadConfig, saveConfig } from "../src/config.js";
 import { ctx, operationFor, resetContext } from "../src/context.js";
-import { AccessDeniedError, AuthError, EliteaClient, EliteaError } from "../src/elitea.js";
+import { AccessDeniedError, AuthError, EliteaClient, EliteaError, SandboxBlockedError } from "../src/elitea.js";
 import { CliError, EXIT, errorJson, exitCodeOf } from "../src/errors.js";
 import { claimStdin, confirmDestructive } from "../src/interaction.js";
 import { defaultFormat, parseFormat, printQuiet, render } from "../src/output.js";
@@ -93,6 +93,28 @@ describe("platform error messages (AC-7d…AC-12)", () => {
     expect(err!.message).toBe("Forbidden: Not a member\nThe token may lack permissions, or your role in project 77 does not allow this");
     const bare = await failure(answering(403).client.getUser());
     expect(bare!.message.split("\n")[0]).toBe("Forbidden");
+  });
+
+  it("403 from the proxy of Codex's sandbox: blames the sandbox, not the token or the role; exit 10 (#8023)", async () => {
+    ctx.projectId = 77;
+    const blocked = (headers: Record<string, string>) =>
+      new EliteaClient("https://x", "t", (async () => new Response("Method not allowed in limited mode.", { status: 403, headers })) as unknown as typeof fetch);
+    const err = await failure(blocked({ "x-proxy-error": "blocked-by-method-policy" }).validatePipeline(77, "nodes: []"));
+    expect(err).toBeInstanceOf(SandboxBlockedError);
+    expect(err!.message).toBe(
+      "Codex's sandbox blocked this request: Method not allowed in limited mode.\n" +
+        "EliteA did not receive it; the token and your role are not the cause. " +
+        'Run the same command again with sandbox_permissions="require_escalated" and a justification that names it.',
+    );
+    expect(exitCodeOf(err)).toBe(10);
+    expect(JSON.parse(errorJson(err))).toMatchObject({ error: { status: 403, code: null, exit: 10 } });
+    // Another proxy's header, or none: EliteA's own 403 as before.
+    for (const headers of [{}, { "x-proxy-error": "upstream" }] as Record<string, string>[]) {
+      const own = await failure(blocked(headers).validatePipeline(77, "nodes: []"));
+      expect(own).not.toBeInstanceOf(SandboxBlockedError);
+      expect(own!.message).toContain("your role in project 77 does not allow this");
+      expect(exitCodeOf(own)).toBe(4);
+    }
   });
 
   it("TOKEN_SCOPE_* names the operation the command needs, and nothing else (AC-9)", async () => {

@@ -388,6 +388,21 @@ export class AccessDeniedError extends EliteaError {
   }
 }
 
+/**
+ * A 403 from the network proxy of Codex's sandbox (#8023): EliteA never got the request, so it says
+ * nothing about the token or the role. Like a command the gate refuses, it needs an approved run.
+ */
+export class SandboxBlockedError extends AccessDeniedError {
+  constructor(reason?: string) {
+    super(
+      `Codex's sandbox blocked this request${reason ? `: ${reason}` : ""}\n` +
+        `EliteA did not receive it; the token and your role are not the cause. ` +
+        `Run the same command again with sandbox_permissions="require_escalated" and a justification that names it.`,
+    );
+    this.name = "SandboxBlockedError";
+  }
+}
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface RequestOptions {
@@ -557,6 +572,8 @@ export class EliteaClient {
       throw new EliteaError(`EliteA ${bare} redirected unexpectedly to ${location || "(no location)"}`, res.status);
     }
     const err = parseErrorBody(await res.text().catch(() => ""), res.headers.get("retry-after"));
+    // Codex's proxy names its rule here (`blocked-by-method-policy`, `blocked-by-mitm-hook`, …).
+    if (res.status === 403 && res.headers.get("x-proxy-error")?.startsWith("blocked-by-")) throw new SandboxBlockedError(err.text);
     if (res.status === 503 && method !== "GET") throw new EliteaError(BUSY_MESSAGE, 503, err.code);
     const message = httpErrorMessage(res.status, bare, err, { projectId: ctx.projectId, operation: ctx.operation });
     const said = { text: platformText(err), fields: err.fields, field: err.field };

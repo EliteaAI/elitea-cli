@@ -790,9 +790,14 @@ describe("roles and folder rules (AC-19, AC-20)", () => {
   it("a read-only folder: ACCESS read-only; rename, pin, delete, move into it → the text, exit 4, nothing sent", async () => {
     await showCommand("Locked", { type: "skill" });
     expect(logs).toContain("Access:  read-only");
-    for (const p of [renameCommand("13", "New", {}), pinCommand("13", true, {}), deleteCommand("13", { yes: true }), moveCommand(["triage"], { to: "13", type: "skill" })]) {
-      expect(await fail(p)).toEqual({ code: EXIT.denied, message: READ_ONLY });
-    }
+    // Started one at a time: a command that fails before its `await` would be an unhandled rejection.
+    const refused = [
+      () => renameCommand("13", "New", {}),
+      () => pinCommand("13", true, {}),
+      () => deleteCommand("13", { yes: true }),
+      () => moveCommand(["triage"], { to: "13", type: "skill" }),
+    ];
+    for (const run of refused) expect(await fail(run())).toEqual({ code: EXIT.denied, message: READ_ONLY });
     expect(writes()).toEqual([]);
   });
 
