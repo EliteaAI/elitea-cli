@@ -418,6 +418,16 @@ export class FirewallBlockedError extends EliteaError {
   }
 }
 
+/** A write EliteA didn't answer in time (#8032). Whether it was applied is not known here. Exit 8. */
+export class NoAnswerError extends EliteaError {
+  constructor(readonly timeoutMs: number) {
+    const seconds = Math.round(timeoutMs / 1000);
+    const waited = seconds >= 120 ? `${Math.round(seconds / 60)} minutes` : `${seconds} seconds`;
+    super(`EliteA did not answer in ${waited}`, 0);
+    this.name = "NoAnswerError";
+  }
+}
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface RequestOptions {
@@ -486,6 +496,11 @@ export function longWaitDispatcher(): unknown {
   }
 }
 
+/** The longest an import or a fork may take: big bundles need minutes, a lost request never ends (#8032). */
+export const IMPORT_TIMEOUT_MS = 10 * 60_000;
+/** Toolkits are copied in about a second each. */
+export const TOOLKIT_FORK_TIMEOUT_MS = 60_000;
+
 /** Public project that holds the shared models; not a useful default for users. */
 export const PUBLIC_PROJECT_ID = 1;
 
@@ -525,7 +540,10 @@ export class EliteaClient {
       const extra = { ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.dispatcher ? { dispatcher: opts.dispatcher } : {}) };
       res = await this.fetchImpl(`${this.baseUrl}${url}`, { method, headers, body, redirect: "manual", ...extra } as RequestInit);
     } catch (err) {
-      if (opts.signal?.aborted) throw err;
+      if (opts.signal?.aborted) {
+        if (isDebug()) console.error(`${method} ${redactPath(url, ctx.secretKeys)} → no answer, stopped waiting (${Date.now() - started} ms)`);
+        throw err;
+      }
       const reason = ((err as Error).cause as Error | undefined)?.message ?? (err as Error).message;
       if (isDebug()) console.error(`${method} ${redactPath(url, ctx.secretKeys)} → network error (${Date.now() - started} ms)`);
       throw new EliteaError(`Cannot reach ${this.baseUrl}: ${reason}`, 0);
@@ -1087,10 +1105,20 @@ export class EliteaClient {
 
   /**
    * A write that answers `{result, errors}` with 201 (all), 207 (some), 200 or 400 (none): the
-   * answer and its status. A 400 without that body (and every other status) is the usual error.
+   * answer and its status. A 400 without that body (and every other status) is the usual error;
+   * no answer within `timeoutMs` is a NoAnswerError.
    */
-  private async importLike(method: HttpMethod, path: string, body: unknown): Promise<{ status: number; answer: ImportAnswerBody }> {
-    const res = await this.send(method, path, { body, dispatcher: longWaitDispatcher() });
+  private async importLike(method: HttpMethod, path: string, body: unknown, timeoutMs = IMPORT_TIMEOUT_MS): Promise<{ status: number; answer: ImportAnswerBody }> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      return await this.readImportAnswer(method, path, await this.send(method, path, { body, dispatcher: longWaitDispatcher(), signal }));
+    } catch (err) {
+      if (signal.aborted && !(err instanceof EliteaError || err instanceof AuthError)) throw new NoAnswerError(timeoutMs);
+      throw err;
+    }
+  }
+
+  private async readImportAnswer(method: HttpMethod, path: string, res: Response): Promise<{ status: number; answer: ImportAnswerBody }> {
     if (res.ok || res.status === 400) {
       const text = await res.text();
       let answer: unknown;
@@ -1118,7 +1146,7 @@ export class EliteaClient {
 
   /** `fork_toolkit`: `{toolkits}` into `projectId`; answers `already_exists` too. */
   forkToolkits(projectId: number, toolkits: unknown[]): Promise<{ status: number; answer: ImportAnswerBody }> {
-    return this.importLike("POST", `/api/v2/elitea_core/fork_toolkit/prompt_lib/${projectId}`, { toolkits });
+    return this.importLike("POST", `/api/v2/elitea_core/fork_toolkit/prompt_lib/${projectId}`, { toolkits }, TOOLKIT_FORK_TIMEOUT_MS);
   }
 
   /** `conversation_export?summary=true`: counts and size, no file. */

@@ -49,6 +49,9 @@ interface World {
   importAnswer: { status: number; body: unknown };
   forkAnswer: { status: number; body: unknown };
   forkToolkitAnswer: { status: number; body: unknown };
+  /** Paths that never answer; the request ends only when its signal aborts (#8032). */
+  stuck?: string;
+  targetToolkits?: Array<Record<string, unknown>>;
   chatParts: number;
   failPart?: { index: number; times: number };
   exportType: string;
@@ -83,6 +86,13 @@ function serve() {
       calls.push({ method, path, query: url.searchParams, body, form });
       const json = (data: unknown, status = 200) => Response.json(data, { status });
       let m: RegExpMatchArray | null;
+      if (w.stuck !== undefined && path.startsWith(`${BASE}/${w.stuck}/`)) {
+        return new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+      }
+      if (w.targetToolkits && path === `${BASE}/tools/prompt_lib/${TARGET}`) {
+        const rows = url.searchParams.get("mcp") ? [] : w.targetToolkits;
+        return json({ total: rows.length, rows });
+      }
 
       if (path === "/api/v2/auth/user/") return json({ id: ME, name: "Ada", email: "a@a.test", personal_project_id: P });
       if (path.startsWith("/api/v2/projects/project/default/")) return json([{ id: 1, name: "promptlib_public" }, { id: P, name: "Mine" }, { id: TARGET, name: "Team QA" }]);
@@ -383,6 +393,50 @@ describe("fork (AC-15…AC-19b)", () => {
     const sent = (writes()[0]!.body as { toolkits: Array<Record<string, unknown>> }).toolkits;
     expect(sent[0]).toMatchObject({ entity: "toolkits", owner_id: P, name: "Jira EL" });
     expect(logs).toEqual(["Forked toolkit 'Jira EL' to Team QA as 55", "Already in Team QA: toolkit 'GH' (12)", "Needs configuration: toolkit 'Jira EL' (55) — missing credentials"]);
+  });
+});
+
+describe("no answer to a fork or an import (#8032)", () => {
+  let waited: number[];
+  beforeEach(() => {
+    waited = [];
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      waited.push(ms);
+      return real(5);
+    });
+  });
+  afterEach(() => vi.mocked(AbortSignal.timeout).mockRestore());
+
+  it("toolkits fork stops after a minute and says that nothing was created", async () => {
+    w.stuck = "fork_toolkit";
+    // The same name, but not a fork of this toolkit.
+    w.targetToolkits = [{ id: 12, type: "jira", name: "Jira EL", settings: {}, meta: {} }];
+    const err = await failure(forkToolkitsCommand(["41"], { toProject: "Team QA" }));
+    expect(err?.message).toBe("EliteA did not answer in 60 seconds\nNothing was created in Team QA: the fork got stuck on the server, not in your command");
+    expect([exitCodeOf(err), waited]).toEqual([EXIT.timeout, [60_000]]);
+  });
+
+  it("toolkits fork names the copy when the target has it after all", async () => {
+    w.stuck = "fork_toolkit";
+    w.targetToolkits = [{ id: 55, type: "jira", name: "Jira EL", settings: {}, meta: { parent_project_id: P, parent_entity_id: 41 } }];
+    const err = await failure(forkToolkitsCommand(["41"], { toProject: "Team QA" }));
+    expect(err?.message).toBe("EliteA did not answer in 60 seconds\nIn Team QA now: toolkit 'Jira EL' (55)");
+  });
+
+  it("--debug logs the request that got no answer", async () => {
+    w.stuck = "fork_toolkit";
+    w.targetToolkits = [];
+    ctx.debug = true;
+    await failure(forkToolkitsCommand(["41"], { toProject: "Team QA" }));
+    expect(errors.some((l) => l.startsWith(`POST ${BASE}/fork_toolkit/prompt_lib/${TARGET} → no answer, stopped waiting (`))).toBe(true);
+  });
+
+  it("agents fork waits longer and warns against a blind retry", async () => {
+    w.stuck = "fork";
+    const err = await failure(forkApplicationCommand("agent", "10", { toProject: "Team QA" }));
+    expect(err?.message).toBe("EliteA did not answer in 10 minutes. Some items may have been created: look in Team QA before you run the command again");
+    expect([exitCodeOf(err), waited]).toEqual([EXIT.timeout, [600_000]]);
   });
 });
 

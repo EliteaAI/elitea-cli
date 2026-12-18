@@ -1127,6 +1127,9 @@ and skills into another project, and records where it came from: `agents get` on
 - `toolkits fork` reports toolkits forked before as "Already in <project>: toolkit …".
 - No rights in the target → the platform's text and "You need editor rights in <p> to fork into
   it", exit 4.
+- The CLI waits 1 minute for a toolkit fork and 10 minutes for the other forks and for imports, then
+  stops with exit 8. After a toolkit fork it looks into the target and says what is there
+  ("Nothing was created in <project>…"); after the others, look there before you run it again.
 
 ### Chats
 
@@ -1152,6 +1155,7 @@ and skills into another project, and records where it came from: `agents get` on
 | 4 | No rights: import and fork need editor; private chats need their owner |
 | 5 | Unknown name or version; a pipeline given to `agents …` (or the reverse) |
 | 6 | The local file exists (use `--force`); something was not imported or forked; the platform refused the file |
+| 8 | EliteA did not answer an import or a fork in time |
 | 130 | Ctrl-C (a chat upload is discarded) |
 
 Claude Code, Codex and Copilot ask before every export, import or fork command (`--dry-run` and

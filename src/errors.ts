@@ -1,4 +1,4 @@
-import { AccessDeniedError, AuthError, EliteaError, SandboxBlockedError } from "./elitea.js";
+import { AccessDeniedError, AuthError, EliteaError, NoAnswerError, SandboxBlockedError } from "./elitea.js";
 
 /** Process exit codes (AC-7). */
 export const EXIT = {
@@ -16,7 +16,7 @@ export const EXIT = {
   conflict: 6,
   /** A limit or budget was reached (429). */
   limit: 7,
-  /** Stopped waiting: the run goes on on EliteA (timeout, waiting for input). */
+  /** Stopped waiting: the run goes on on EliteA (timeout, waiting for input), or a write got no answer. */
   timeout: 8,
   /** Inside Codex's sandbox: the command needs the user's approval (an escalated run, #7928). */
   needsApproval: 10,
@@ -65,6 +65,7 @@ export function exitCodeOf(err: unknown): number {
   if (err instanceof AuthError) return EXIT.auth;
   if (err instanceof SandboxBlockedError) return EXIT.needsApproval;
   if (err instanceof AccessDeniedError) return EXIT.denied;
+  if (err instanceof NoAnswerError) return EXIT.timeout;
   if (err instanceof EliteaError) return exitCodeForStatus(err.status);
   if ((err as Error | undefined)?.name === "ExitPromptError") return EXIT.interrupted;
   return EXIT.general;

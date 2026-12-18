@@ -445,7 +445,8 @@ function authoringCommands(parent: Command, kind: ItemKind): void {
 
 const TRANSFER_EXIT_HELP = `
 Exit codes: 0 done, 2 bad usage or not an export file, 4 no rights (import and fork need editor),
-5 unknown name or version, 6 a file exists (use --force) or something was not imported.`;
+5 unknown name or version, 6 a file exists (use --force) or something was not imported,
+8 EliteA did not answer an import or a fork in time.`;
 
 /** export, import and fork under `agents` and `pipelines` (#7980). */
 function transferCommands(parent: Command, kind: ItemKind): void {

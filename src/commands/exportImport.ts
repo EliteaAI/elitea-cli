@@ -9,7 +9,9 @@ import {
   type EliteaProject,
   type ImportAnswerBody,
   type ModelCatalog,
+  NoAnswerError,
   PUBLIC_PROJECT_ID,
+  type Toolkit,
   projectLabel,
   projectName,
 } from "../elitea.js";
@@ -201,10 +203,14 @@ export async function exportApplicationsCommand(kind: ItemKind, queries: string[
 // toolkits export
 // ---------------------------------------------------------------------------------------------
 
-async function resolveToolkits(client: EliteaClient, projectId: number, queries: string[]) {
+async function allToolkits(client: EliteaClient, projectId: number): Promise<Toolkit[]> {
   const [plain, mcp] = await Promise.all([client.listToolkits(projectId), client.listToolkits(projectId, { mcp: true })]);
   const seen = new Set<number>();
-  const rows = [...plain, ...mcp].filter((t) => !seen.has(t.id) && Boolean(seen.add(t.id)));
+  return [...plain, ...mcp].filter((t) => !seen.has(t.id) && Boolean(seen.add(t.id)));
+}
+
+async function resolveToolkits(client: EliteaClient, projectId: number, queries: string[]) {
+  const rows = await allToolkits(client, projectId);
   return queries.map((q) => {
     const hits = findToolkits(rows, q);
     if (hits.length === 1) return hits[0]!;
@@ -299,7 +305,7 @@ export async function importCommand(file: string, opts: TransferOptions): Promis
   try {
     answer = await withSpinner(`Importing ${basename(source.label)}`, client.importWizard(projectId, prep.items));
   } catch (err) {
-    throw folderRefusal(err);
+    throw folderRefusal(noAnswer(err, `project ${projectId}`));
   }
   const report = classifyAnswer(answer.answer, prep.items);
   printOutcome(report, answer, output, { before, models: prep.models });
@@ -379,7 +385,31 @@ function forkRefusal(err: unknown, target: EliteaProject): unknown {
     const said = err.platform?.text;
     return new CliError([said ?? err.message.split("\n")[0], `You need editor rights in ${target.name} to fork into it`].filter(Boolean).join("\n"), EXIT.denied);
   }
-  return folderRefusal(err);
+  return folderRefusal(noAnswer(err, target.name));
+}
+
+/** No answer to an import or a fork (#8032): the items may exist, so a blind retry could make copies. */
+function noAnswer(err: unknown, project: string): unknown {
+  if (!(err instanceof NoAnswerError)) return err;
+  return new CliError(`${err.message}. Some items may have been created: look in ${project} before you run the command again`, EXIT.timeout);
+}
+
+/** No answer to a toolkit fork (#8032): the target's list says what is there, by the parent a fork records. */
+async function toolkitForkNoAnswer(err: NoAnswerError, client: EliteaClient, target: EliteaProject, sent: Doc[]): Promise<CliError> {
+  const lines = [err.message];
+  const parentOf = (t: Doc) => {
+    const meta = (t.meta ?? {}) as Doc;
+    return `${String(meta.parent_project_id ?? t.owner_id)}/${String(meta.parent_entity_id ?? t.id)}`;
+  };
+  try {
+    const parents = new Set(sent.map(parentOf));
+    const there = (await allToolkits(client, target.id)).filter((t) => t.meta?.parent_entity_id !== undefined && parents.has(parentOf(t)));
+    if (there.length === 0) lines.push(`Nothing was created in ${target.name}: the fork got stuck on the server, not in your command`);
+    for (const t of there) lines.push(`In ${target.name} now: toolkit '${toolkitName(t)}' (${t.id})`);
+  } catch {
+    lines.push(`Could not check ${target.name}: look at \`elitea-cli toolkits list -p ${target.id}\` before you run the command again`);
+  }
+  return new CliError(lines.join("\n"), EXIT.timeout);
 }
 
 /** The main item's "Forked agent '<n>' to <project> as <id>" line, from the outcomes (AC-15). */
@@ -459,6 +489,7 @@ export async function forkToolkitsCommand(queries: string[], opts: TransferOptio
   try {
     answer = await withSpinner(`Forking to ${target.name}`, client.forkToolkits(target.id, sent));
   } catch (err) {
+    if (err instanceof NoAnswerError) throw await toolkitForkNoAnswer(err, client, target, sent);
     throw forkRefusal(err, target);
   }
   const report = classifyAnswer(answer.answer, sent);
