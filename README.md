@@ -1094,9 +1094,12 @@ with that title. Exports that name credentials say so on stderr (`-q` hides it).
 
 What happens, as in the UI's import wizard:
 
-- **Toolkits** of the same type and name as one in the project are **reused** ("Reused: …");
-  a nested agent's toolkit is linked to the imported agent. A toolkit whose credential the project
-  lacks is created and marked "Needs configuration": set its credential before running the agent.
+- **Toolkits** of the same type and name as one in the project are **reused** ("Reused: …").
+  A toolkit whose credential the project lacks is created and marked "Needs configuration": set its
+  credential before running the agent.
+- **Nested agents** are linked to the imported copy, each version of the agent to the same version
+  of the nested one. When a link can't be made, the line says so: "Imported without sub-agent
+  '<name>': agent '<name>' (id)", with the reason and exit 6.
 - **Names** that exist already create a second item, with a note naming the existing one.
 - **Versions**: `latest` or empty names become `base`; a duplicate name keeps the first.
 - **Models**: a model the project doesn't have is replaced with the project's default model (else

@@ -264,6 +264,14 @@ describe("import (AC-7…AC-12)", () => {
     expect(errors).toContain("Note: another agent is named 'Bot' (10)");
   });
 
+  it("links a nested agent: the link goes out with the variables the platform requires (#8029)", async () => {
+    const nested = { name: "Flow", import_uuid: "f", versions: [{ name: "base", import_version_uuid: "f1" }] };
+    const link = { import_uuid: "l1", type: "application", name: "Flow", settings: { import_uuid: "f", import_version_uuid: "f1" } };
+    await importCommand(await file("n.json", { applications: [...BUNDLE.applications, nested], toolkits: [link] }), {});
+    const items = writes()[0]!.body as Array<Record<string, unknown>>;
+    expect(items[2]).toEqual({ ...link, entity: "toolkits", settings: { ...link.settings, variables: [] } });
+  });
+
   it("partial (207) → the lines, Not imported, Imported k of n, exit 6", async () => {
     w.importAnswer = {
       status: 207,

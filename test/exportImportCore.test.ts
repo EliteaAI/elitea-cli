@@ -15,6 +15,7 @@ import {
   parseMdFrontmatter,
   parseZipExport,
   prepareImport,
+  prepareSubagentLinks,
   readExport,
   resultLines,
 } from "../src/exportImportCore.js";
@@ -410,6 +411,73 @@ describe("classifyAnswer", () => {
     const report = classifyAnswer({ result: { toolkits: [] }, already_exists: { toolkits: [{ index: 0, id: 12, name: "Jira EL" }] }, errors: { toolkits: ["Validation error on item: x"] } }, [{ name: "Jira EL" }]);
     expect(resultLines(report, { project: "Team QA" })).toEqual(["Already in Team QA: toolkit 'Jira EL' (12)"]);
     expect(report.failures).toEqual([{ kind: "toolkit", name: "", reason: "Validation error on item: x" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Links to nested agents (#8029)
+// ---------------------------------------------------------------------------------------------
+
+describe("prepareSubagentLinks", () => {
+  const link = (uuid: string, agent: string, version: string) => ({ import_uuid: uuid, type: "application", name: "Flow", settings: { import_uuid: agent, import_version_uuid: version } });
+  const flow = { name: "Flow", import_uuid: "f", versions: [{ name: "latest", import_version_uuid: "f1" }, { name: "v2", import_version_uuid: "f2" }] };
+  const bot = { name: "Bot", import_uuid: "b", versions: [{ name: "base", tools: [{ import_uuid: "t1" }, { import_uuid: "l1" }] }, { name: "v2", tools: [{ import_uuid: "l2" }] }] };
+  const jira = { import_uuid: "t1", type: "jira", name: "Jira EL", settings: {} };
+  const links = (data: Record<string, unknown>) => prepareSubagentLinks(prepareImport(data, undefined).items);
+
+  it("adds the variables the platform requires and its export leaves out; keeps the ones in the file", () => {
+    const withVars = { ...link("l9", "g", "g1"), settings: { import_uuid: "g", import_version_uuid: "g1", variables: [{ name: "x" }] } };
+    const items = links({ applications: [bot, flow], toolkits: [jira, link("l1", "f", "f1"), withVars] });
+    expect(items.map((i) => i.settings)).toEqual([
+      undefined,
+      undefined,
+      {},
+      { import_uuid: "f", import_version_uuid: "f1", variables: [] },
+      { import_uuid: "g", import_version_uuid: "g1", variables: [{ name: "x" }] },
+    ]);
+    expect((items[0]!.versions as Array<{ tools: unknown }>)[0]!.tools).toEqual([{ import_uuid: "t1" }, { import_uuid: "l1" }]);
+  });
+
+  it("an agent linked at two versions goes by name and version (after the renames), not as toolkits", () => {
+    const items = links({ applications: [bot, flow], toolkits: [jira, link("l1", "f", "f1"), link("l2", "f", "f2")] });
+    expect(items.map((i) => `${String(i.entity)} ${String(i.name)}`)).toEqual(["agents Bot", "agents Flow", "toolkits Jira EL"]);
+    const byName = (version: string) => ({ type: "application", name: "Flow", toolkit_name: "Flow", settings: {}, selected_tools: [], application_version: version });
+    expect((items[0]!.versions as Array<{ tools: unknown }>).map((v) => v.tools)).toEqual([[{ import_uuid: "t1" }, byName("base")], [byName("v2")]]);
+  });
+
+  it("never by name when two agents in the file share it", () => {
+    const items = links({ applications: [bot, flow, { ...flow, import_uuid: "other" }], toolkits: [link("l1", "f", "f1"), link("l2", "f", "f2")] });
+    expect(items.filter((i) => i.entity === "toolkits")).toHaveLength(2);
+  });
+});
+
+describe("an agent created without a link (#8029)", () => {
+  const sent = [
+    { entity: "agents", name: "Bot", versions: [{ name: "base", tools: [{ import_uuid: "l1" }] }] },
+    { entity: "toolkits", type: "application", name: "Flow", import_uuid: "l1" },
+  ];
+  const unbound = "Agent version with import_uuid='b' import_version_uuid='b1' can not be bound with toolkit_import_uuid='l1' cause the later was not imported";
+
+  it("the result line says what is missing; the reason is given once", () => {
+    const report = classifyAnswer({ result: { agents: [{ index: 0, id: 88, name: "Bot" }] }, errors: { agents: [{ index: 0, msg: unbound }, { index: 0, msg: unbound }], toolkits: [{ index: 1, msg: "Validation error: x" }] } }, sent);
+    expect(resultLines(report)).toEqual(["Imported without sub-agent 'Flow': agent 'Bot' (88)"]);
+    expect(failureLines(report)).toEqual(["Not imported: sub-agent link 'Flow': Validation error: x", "Imported 1 of 2 items"]);
+    expect(newApplicationIds(report)).toEqual([88]);
+  });
+
+  it("a link that failed by itself keeps its reason", () => {
+    const msg = "Can not bind toolkit_id=90 with application_id=88 application_version_id=1";
+    const report = classifyAnswer({ result: { agents: [{ index: 0, id: 88, name: "Bot" }], toolkits: [{ index: 1, id: 90, name: "Flow" }] }, errors: { agents: [{ index: 0, msg }] } }, sent);
+    expect(resultLines(report)[0]).toBe("Imported without sub-agent 'Flow': agent 'Bot' (88)");
+    expect(report.failures).toEqual([{ kind: "sub-agent link", name: "Flow", reason: msg }]);
+  });
+
+  it("a link by name to an agent that was not imported is reported: the platform drops it silently", () => {
+    const tools = [{ type: "application", name: "Flow", settings: {} }];
+    const byName = [{ entity: "agents", name: "Bot", versions: [{ name: "base", tools }, { name: "v2", tools }] }];
+    const report = classifyAnswer({ result: { agents: [{ index: 0, id: 88, name: "Bot" }] }, errors: {} }, byName);
+    expect(resultLines(report)).toEqual(["Imported without sub-agent 'Flow': agent 'Bot' (88)"]);
+    expect(report.failures).toEqual([{ kind: "sub-agent link", name: "Flow", reason: "the sub-agent was not imported" }]);
   });
 });
 

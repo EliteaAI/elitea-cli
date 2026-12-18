@@ -31,6 +31,7 @@ import {
   modelChangedLine,
   newApplicationIds,
   prepareImport,
+  prepareSubagentLinks,
   readExport,
   resultLines,
 } from "../exportImportCore.js";
@@ -278,6 +279,7 @@ export async function importCommand(file: string, opts: TransferOptions): Promis
   const { client, projectId } = await projectSession(opts.project);
   const catalog = await modelsOf(client, projectId);
   const prep = prepareImport(parsed.data, catalog);
+  prep.items = prepareSubagentLinks(prep.items);
   if (prep.items.length === 0) throw usageError(`${source.label} is not an EliteA export: it holds nothing to import`);
   if (prep.noModels) console.error(NO_MODELS_WARNING);
 
