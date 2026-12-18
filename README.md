@@ -1367,6 +1367,7 @@ Every command (except `status` and `launch`, below) ends with one of these:
 |---|---|
 | 403 | `Forbidden: <EliteA's message>` and `The token may lack permissions, or your role in project <id> does not allow this` |
 | 403 `TOKEN_SCOPE_*` (scoped token) | `This token is not allowed to do this (<code>). Create a token with the '<build\|run>' operation for project <id>` |
+| 403 from Cloudflare's firewall | `Cloudflare's firewall blocked this request (HTTP 403, Ray ID <id>); EliteA did not receive it. …` (exit 4). The token and your role are not the cause: give the Ray ID to EliteA support |
 | 429 | EliteA's own text (budget, run cap…) and `Retry after N s`; "budget … exhausted" only for a budget limit |
 | 400 / 409 / 422 | One `<field>: <message>` line per field |
 | 503 | GET: retried once after `retry_after` (at most 30 s). POST/PUT/PATCH/DELETE: `EliteA is busy (503); nothing was retried — try again` |

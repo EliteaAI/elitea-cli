@@ -10,11 +10,11 @@ import { configGetCommand, configListCommand, configSetCommand } from "../src/co
 import { parseTimeout } from "../src/commands/run.js";
 import { loadConfig, saveConfig } from "../src/config.js";
 import { ctx, operationFor, resetContext } from "../src/context.js";
-import { AccessDeniedError, AuthError, EliteaClient, EliteaError, SandboxBlockedError } from "../src/elitea.js";
+import { AccessDeniedError, AuthError, EliteaClient, EliteaError, FirewallBlockedError, SandboxBlockedError } from "../src/elitea.js";
 import { CliError, EXIT, errorJson, exitCodeOf } from "../src/errors.js";
 import { claimStdin, confirmDestructive } from "../src/interaction.js";
 import { defaultFormat, parseFormat, printQuiet, render } from "../src/output.js";
-import { parseErrorBody } from "../src/platformError.js";
+import { isFirewallPage, parseErrorBody } from "../src/platformError.js";
 import { MASK, redactBody, redactPath, redactValue, scrub } from "../src/redact.js";
 
 const TOKEN = "tok-0123456789abcdef";
@@ -78,11 +78,18 @@ describe("exit codes (AC-7, AC-7b)", () => {
 });
 
 describe("platform error messages (AC-7d…AC-12)", () => {
-  it("reads code, then error, then message; non-JSON → first 300 characters", () => {
+  it("reads code, then error, then message; non-JSON → first 300 characters, HTML → no text", () => {
     expect(parseErrorBody(JSON.stringify({ code: "too_many_drafts", error: "Too many drafts." }))).toMatchObject({ code: "too_many_drafts", text: "Too many drafts." });
     expect(parseErrorBody(JSON.stringify({ error: "TOKEN_SCOPE_PROJECT", message: "no" }))).toMatchObject({ code: "TOKEN_SCOPE_PROJECT", text: "no" });
     expect(parseErrorBody(JSON.stringify({ message: "Only text" }))).toMatchObject({ text: "Only text" });
-    expect(parseErrorBody("<html>" + "x".repeat(500)).text).toHaveLength(300);
+    expect(parseErrorBody("x".repeat(500)).text).toHaveLength(300);
+    for (const html of ["<html>x", "\n<!doctype html>\n<html>x", "<!-- a --><!DOCTYPE HTML PUBLIC>x"]) expect(parseErrorBody(html).text).toBeUndefined();
+    // Linear on hostile input (CodeQL: the first version backtracked exponentially on these).
+    const started = Date.now();
+    expect(isFirewallPage("<!--" + "--><!--".repeat(50_000), new Headers())).toBe(false);
+    expect(isFirewallPage("<html>" + "<title".repeat(50_000), new Headers())).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(parseErrorBody("<b> is not allowed").text).toBe("<b> is not allowed");
     expect(parseErrorBody("", "17").retryAfter).toBe(17);
   });
 
@@ -115,6 +122,28 @@ describe("platform error messages (AC-7d…AC-12)", () => {
       expect(own!.message).toContain("your role in project 77 does not allow this");
       expect(exitCodeOf(own)).toBe(4);
     }
+  });
+
+  it("403 page of Cloudflare's firewall: one line, no HTML, no blame on the token or the role; exit 4 (#8028)", async () => {
+    ctx.projectId = 77;
+    const page = (title: string) => `<!doctype html>\n<html lang="">\n<head><title>${title}</title><style>@font-face{}</style></head><body>Oooops!</body></html>`;
+    const err = await failure(answering(403, page("Cloudflare: WAF block"), { "cf-ray": "a6bd-WAW", server: "cloudflare" }).client.writeSkillFile(77, 1, 2, "a/t.png", new Uint8Array([137, 80])));
+    expect(err).toBeInstanceOf(FirewallBlockedError);
+    expect(err).not.toBeInstanceOf(AccessDeniedError);
+    expect(err!.message).toBe(
+      "Cloudflare's firewall blocked this request (HTTP 403, Ray ID a6bd-WAW); EliteA did not receive it. The token and your role are not the cause; give the Ray ID to EliteA support",
+    );
+    expect(exitCodeOf(err)).toBe(4);
+    expect(JSON.parse(errorJson(err))).toMatchObject({ error: { status: 403, code: null, exit: 4 } });
+    expect(await failure(answering(403, page("Just a moment..."), { "cf-mitigated": "challenge" }).client.getUser())).toBeInstanceOf(FirewallBlockedError);
+
+    // Every EliteA answer has Cloudflare's headers: its own 403s keep the role hint, without HTML.
+    const own = { "cf-ray": "a6bd-WAW", server: "cloudflare" };
+    const html = await failure(answering(403, page("403 Forbidden"), own).client.getUser());
+    expect(html).toBeInstanceOf(AccessDeniedError);
+    expect(html!.message).toBe("Forbidden\nThe token may lack permissions, or your role in project 77 does not allow this");
+    expect((await failure(answering(403, { error: "Cloudflare says no" }, own).client.getUser()))!.message).toMatch(/^Forbidden: Cloudflare says no\n/);
+    expect((await failure(answering(502, page("502 Bad Gateway"), own).client.getUser()))!.message).toBe("EliteA /api/v2/auth/user/ failed: HTTP 502");
   });
 
   it("TOKEN_SCOPE_* names the operation the command needs, and nothing else (AC-9)", async () => {
