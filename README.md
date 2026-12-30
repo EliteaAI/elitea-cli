@@ -22,9 +22,9 @@ Not logged in.
 EliteA server URL: https://next.elitea.ai
 Personal access token: ********
 Project: Elitea Dev
-Model for Codex CLI: every request of the session › GPT-5.4
+Model for Codex CLI: every request of the session › GPT-6-Luna
 Codex gets EliteA models and the EliteA context: agents, pipelines, chats, toolkits and credentials.
-Launching Codex CLI with GPT-5.4 (environment next.elitea.ai, project 12)
+Launching Codex CLI with GPT-6-Luna (environment next.elitea.ai, project 12)
 ```
 
 You need Node.js 22.21+ or 24+ (not 23: older versions can't reach EliteA from Codex's sandbox), and [Claude Code](https://docs.claude.com/en/docs/claude-code) 2.1.284+,
@@ -34,85 +34,85 @@ tested with 1.0.125).
 
 ## Commands at a glance
 
-| Command | What it does |
-|---|---|
-| `elitea-cli login` | Log in to an EliteA server with a personal access token and pick a project |
-| `elitea-cli logout` | Forget the stored token (the environment stays) |
-| `elitea-cli status` | Show environment, server, user, project and saved model choices |
-| `elitea-cli env list\|add\|use\|remove` | Manage saved environments (servers) |
-| `elitea-cli projects` | List your projects |
-| `elitea-cli project [id\|name]` | Switch the active project |
-| `elitea-cli models` | List models available in the active project |
-| `elitea-cli agents` / `agents list` | List agents **and** pipelines in the project |
-| `elitea-cli agents get <agent>` | Show an agent's configuration |
-| `elitea-cli agents versions <agent>` | List an agent's versions |
-| `elitea-cli agents run <agent> [message]` | Run an agent once and print its answer (scripts, CI) |
-| `elitea-cli agents chat [agent] [message]` | Chat with an agent (interactive, or one question and one answer) |
-| `elitea-cli agents create -f <file>` | Create an agent from a JSON or YAML file |
-| `elitea-cli agents update <agent> -f <file>` | Change a version from a file (`--dry-run`: show the diff) |
-| `elitea-cli agents edit <agent>` | Edit a version as YAML in your editor |
-| `elitea-cli agents version create\|default <agent> <name>` | Create a version as a copy, or set the default one |
-| `elitea-cli agents delete <agent>` | Delete an agent, or one version with `--agent-version` |
-| `elitea-cli pipelines list` | List pipelines only |
-| `elitea-cli pipelines get <pipeline>` | Show a pipeline's configuration and YAML |
-| `elitea-cli pipelines versions <pipeline>` | List a pipeline's versions |
-| `elitea-cli pipelines run <pipeline> [input]` | Run a pipeline once and print its output |
-| `elitea-cli pipelines create\|update\|edit\|version\|delete` | The same as for agents, on pipelines (and `--yaml` for the pipeline YAML only) |
-| `elitea-cli pipelines validate -f <file>` | Check pipeline YAML on EliteA without saving it |
-| `elitea-cli skills` / `skills list` | List skills in the project |
-| `elitea-cli skills get\|versions <skill>` | Show a skill and one version, or list its versions |
-| `elitea-cli skills run <skill> [message]` | Run a skill alone once (no tools) and print its answer |
-| `elitea-cli skills create\|update\|edit\|version\|delete` | The same as for agents, on skills |
-| `elitea-cli skills create <folder>` / `pull` / `push` | A skill as a local folder: SKILL.md and its files ([Skills as folders](#skills-as-folders)) |
-| `elitea-cli skills files <skill>` | The files of a skill version, with sizes and sha256 |
-| `elitea-cli skills export\|import` | Save a skill as EliteA's .md/.zip, or create skills from one |
-| `elitea-cli agents skills add\|remove <agent> <skill>` | Attach a skill to an agent version, or detach it |
-| `elitea-cli credentials types\|list\|get` | Credential types and their fields; saved credentials, secrets as `****` |
-| `elitea-cli credentials create\|update -f <file>` | Create or change a credential; secrets only via `--secret` / `--secret-env` |
-| `elitea-cli credentials test\|delete <credential>` | Check a credential's connection, or delete it |
-| `elitea-cli toolkits types [type]` | Toolkit types the project can use, or one type's settings and tools |
-| `elitea-cli toolkits list\|get\|tools` | Saved toolkits (secrets as `****`), one toolkit, the tools it exposes |
-| `elitea-cli toolkits create\|update -f <file>` | Create or change a toolkit; `credential: "<title>"`, secrets via `--secret` / `--secret-env` |
-| `elitea-cli toolkits test <toolkit> <tool>` | Run one tool once and print its result |
-| `elitea-cli toolkits delete <toolkit>` | Delete a toolkit (agents that use it lose it) |
-| `elitea-cli agents toolkits add\|remove <agent> <toolkit>` | Attach a toolkit to an agent version, or detach it |
-| `elitea-cli indexes list\|status\|get <toolkit> [<index>]` | A toolkit's search indexes: state, counts, saved settings, history ([Indexes](#indexes)) |
-| `elitea-cli indexes create\|run <toolkit> <index> [--wait]` | Build a new index, or re-index one (`--clean`: every item) |
-| `elitea-cli indexes update\|edit\|stop\|delete <toolkit> <index>` | Change an index's saved settings, stop its run, delete it |
-| `elitea-cli indexes search\|check <toolkit> …` | Search an index, or check its source for changes |
-| `elitea-cli agents subagents list\|add\|remove <agent> [<subagent>]` | An agent's sub-agents (agents or pipelines it calls as tools); add or remove one ([Sub-agents](#sub-agents)) |
-| `elitea-cli chats list` | Your chats in the project (the web UI's chat list), newest first |
-| `elitea-cli chats show <id>` | A chat's messages, oldest first, in full |
-| `elitea-cli chats send <id> [message]` | Send a message to an existing chat, as `agents run` does |
-| `elitea-cli chats delete <id>…` | Delete chats |
-| `elitea-cli artifacts buckets list\|create\|retention\|delete` | Artifact buckets: list, create, change retention, delete with their files |
-| `elitea-cli artifacts ls\|upload\|download\|rm\|mv <bucket> …` | Files in a bucket: list, upload, download byte for byte, delete, rename |
-| `elitea-cli agents\|pipelines\|toolkits export <name>…` | Save items with their toolkits, nested agents and skills to one file ([Export, import and fork](#export-import-and-fork)) |
-| `elitea-cli agents\|pipelines\|toolkits import <file>` | Create items from an export file (.json, .md or .zip); `--dry-run` previews |
-| `elitea-cli agents\|pipelines\|toolkits\|skills fork <name> --to-project <p>` | Copy an item into another project |
-| `elitea-cli chats export\|import` | Save a chat to an encrypted file, or create a chat from one |
-| `elitea-cli folders list\|show [--type t]` | EliteA folders of the Agents, Pipelines, Skills, Toolkits, MCPs and Credentials menus, and their items ([Folders](#folders)) |
-| `elitea-cli folders create\|rename\|pin\|unpin\|delete` | Create, rename, pin (for the whole project) or delete a folder; items are never deleted |
-| `elitea-cli folders move\|remove <item>… --type t` | Move items into a folder, or out of theirs (also `agents\|pipelines\|skills\|toolkits\|credentials move`) |
-| `elitea-cli launch claude\|codex` | Start Claude Code or Codex with EliteA as the model provider (`--check`: test the setup) |
-| `elitea-cli api <METHOD> <path>` | Call any EliteA API endpoint with the stored token |
-| `elitea-cli config list\|get\|set\|unset` | Show and change CLI settings (output, color, timeout) |
-| `elitea-cli completion bash\|zsh\|fish\|powershell` | Print a shell completion script |
-| `elitea-cli version` | Print the elitea-cli and Node.js versions (`--version`: the version only) |
+| Command                                                                       | What it does                                                                                                                 |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `elitea-cli login`                                                            | Log in to an EliteA server with a personal access token and pick a project                                                   |
+| `elitea-cli logout`                                                           | Forget the stored token (the environment stays)                                                                              |
+| `elitea-cli status`                                                           | Show environment, server, user, project and saved model choices                                                              |
+| `elitea-cli env list\|add\|use\|remove`                                       | Manage saved environments (servers)                                                                                          |
+| `elitea-cli projects`                                                         | List your projects                                                                                                           |
+| `elitea-cli project [id\|name]`                                               | Switch the active project                                                                                                    |
+| `elitea-cli models`                                                           | List models available in the active project                                                                                  |
+| `elitea-cli agents` / `agents list`                                           | List agents **and** pipelines in the project                                                                                 |
+| `elitea-cli agents get <agent>`                                               | Show an agent's configuration                                                                                                |
+| `elitea-cli agents versions <agent>`                                          | List an agent's versions                                                                                                     |
+| `elitea-cli agents run <agent> [message]`                                     | Run an agent once and print its answer (scripts, CI)                                                                         |
+| `elitea-cli agents chat [agent] [message]`                                    | Chat with an agent (interactive, or one question and one answer)                                                             |
+| `elitea-cli agents create -f <file>`                                          | Create an agent from a JSON or YAML file                                                                                     |
+| `elitea-cli agents update <agent> -f <file>`                                  | Change a version from a file (`--dry-run`: show the diff)                                                                    |
+| `elitea-cli agents edit <agent>`                                              | Edit a version as YAML in your editor                                                                                        |
+| `elitea-cli agents version create\|default <agent> <name>`                    | Create a version as a copy, or set the default one                                                                           |
+| `elitea-cli agents delete <agent>`                                            | Delete an agent, or one version with `--agent-version`                                                                       |
+| `elitea-cli pipelines list`                                                   | List pipelines only                                                                                                          |
+| `elitea-cli pipelines get <pipeline>`                                         | Show a pipeline's configuration and YAML                                                                                     |
+| `elitea-cli pipelines versions <pipeline>`                                    | List a pipeline's versions                                                                                                   |
+| `elitea-cli pipelines run <pipeline> [input]`                                 | Run a pipeline once and print its output                                                                                     |
+| `elitea-cli pipelines create\|update\|edit\|version\|delete`                  | The same as for agents, on pipelines (and `--yaml` for the pipeline YAML only)                                               |
+| `elitea-cli pipelines validate -f <file>`                                     | Check pipeline YAML on EliteA without saving it                                                                              |
+| `elitea-cli skills` / `skills list`                                           | List skills in the project                                                                                                   |
+| `elitea-cli skills get\|versions <skill>`                                     | Show a skill and one version, or list its versions                                                                           |
+| `elitea-cli skills run <skill> [message]`                                     | Run a skill alone once (no tools) and print its answer                                                                       |
+| `elitea-cli skills create\|update\|edit\|version\|delete`                     | The same as for agents, on skills                                                                                            |
+| `elitea-cli skills create <folder>` / `pull` / `push`                         | A skill as a local folder: SKILL.md and its files ([Skills as folders](#skills-as-folders))                                  |
+| `elitea-cli skills files <skill>`                                             | The files of a skill version, with sizes and sha256                                                                          |
+| `elitea-cli skills export\|import`                                            | Save a skill as EliteA's .md/.zip, or create skills from one                                                                 |
+| `elitea-cli agents skills add\|remove <agent> <skill>`                        | Attach a skill to an agent version, or detach it                                                                             |
+| `elitea-cli credentials types\|list\|get`                                     | Credential types and their fields; saved credentials, secrets as `****`                                                      |
+| `elitea-cli credentials create\|update -f <file>`                             | Create or change a credential; secrets only via `--secret` / `--secret-env`                                                  |
+| `elitea-cli credentials test\|delete <credential>`                            | Check a credential's connection, or delete it                                                                                |
+| `elitea-cli toolkits types [type]`                                            | Toolkit types the project can use, or one type's settings and tools                                                          |
+| `elitea-cli toolkits list\|get\|tools`                                        | Saved toolkits (secrets as `****`), one toolkit, the tools it exposes                                                        |
+| `elitea-cli toolkits create\|update -f <file>`                                | Create or change a toolkit; `credential: "<title>"`, secrets via `--secret` / `--secret-env`                                 |
+| `elitea-cli toolkits test <toolkit> <tool>`                                   | Run one tool once and print its result                                                                                       |
+| `elitea-cli toolkits delete <toolkit>`                                        | Delete a toolkit (agents that use it lose it)                                                                                |
+| `elitea-cli agents toolkits add\|remove <agent> <toolkit>`                    | Attach a toolkit to an agent version, or detach it                                                                           |
+| `elitea-cli indexes list\|status\|get <toolkit> [<index>]`                    | A toolkit's search indexes: state, counts, saved settings, history ([Indexes](#indexes))                                     |
+| `elitea-cli indexes create\|run <toolkit> <index> [--wait]`                   | Build a new index, or re-index one (`--clean`: every item)                                                                   |
+| `elitea-cli indexes update\|edit\|stop\|delete <toolkit> <index>`             | Change an index's saved settings, stop its run, delete it                                                                    |
+| `elitea-cli indexes search\|check <toolkit> …`                                | Search an index, or check its source for changes                                                                             |
+| `elitea-cli agents subagents list\|add\|remove <agent> [<subagent>]`          | An agent's sub-agents (agents or pipelines it calls as tools); add or remove one ([Sub-agents](#sub-agents))                 |
+| `elitea-cli chats list`                                                       | Your chats in the project (the web UI's chat list), newest first                                                             |
+| `elitea-cli chats show <id>`                                                  | A chat's messages, oldest first, in full                                                                                     |
+| `elitea-cli chats send <id> [message]`                                        | Send a message to an existing chat, as `agents run` does                                                                     |
+| `elitea-cli chats delete <id>…`                                               | Delete chats                                                                                                                 |
+| `elitea-cli artifacts buckets list\|create\|retention\|delete`                | Artifact buckets: list, create, change retention, delete with their files                                                    |
+| `elitea-cli artifacts ls\|upload\|download\|rm\|mv <bucket> …`                | Files in a bucket: list, upload, download byte for byte, delete, rename                                                      |
+| `elitea-cli agents\|pipelines\|toolkits export <name>…`                       | Save items with their toolkits, nested agents and skills to one file ([Export, import and fork](#export-import-and-fork))    |
+| `elitea-cli agents\|pipelines\|toolkits import <file>`                        | Create items from an export file (.json, .md or .zip); `--dry-run` previews                                                  |
+| `elitea-cli agents\|pipelines\|toolkits\|skills fork <name> --to-project <p>` | Copy an item into another project                                                                                            |
+| `elitea-cli chats export\|import`                                             | Save a chat to an encrypted file, or create a chat from one                                                                  |
+| `elitea-cli folders list\|show [--type t]`                                    | EliteA folders of the Agents, Pipelines, Skills, Toolkits, MCPs and Credentials menus, and their items ([Folders](#folders)) |
+| `elitea-cli folders create\|rename\|pin\|unpin\|delete`                       | Create, rename, pin (for the whole project) or delete a folder; items are never deleted                                      |
+| `elitea-cli folders move\|remove <item>… --type t`                            | Move items into a folder, or out of theirs (also `agents\|pipelines\|skills\|toolkits\|credentials move`)                    |
+| `elitea-cli launch claude\|codex`                                             | Start Claude Code or Codex with EliteA as the model provider (`--check`: test the setup)                                     |
+| `elitea-cli api <METHOD> <path>`                                              | Call any EliteA API endpoint with the stored token                                                                           |
+| `elitea-cli config list\|get\|set\|unset`                                     | Show and change CLI settings (output, color, timeout)                                                                        |
+| `elitea-cli completion bash\|zsh\|fish\|powershell`                           | Print a shell completion script                                                                                              |
+| `elitea-cli version`                                                          | Print the elitea-cli and Node.js versions (`--version`: the version only)                                                    |
 
 Every command prints its options and examples with `--help`, e.g. `elitea-cli pipelines run --help`.
 
 ### Options shared by most commands
 
-| Option | Meaning |
-|---|---|
-| `--env <name>` | Run this one command against another saved environment (see [Environments](#environments)) |
-| `-p, --project <id\|name>` | Use this project instead of the active one, without switching |
-| `-o, --output <format>` | `table` (default), `json` or `yaml`. `--json` is the same as `-o json` |
-| `-q, --quiet` | Print only the primary id, for `$(…)`: the conversation id of `run --no-wait`, the new or deleted id |
-| `--yes` | Don't ask before deleting, removing or overwriting (required outside a terminal) |
-| `--no-color` | No ANSI colours (also `NO_COLOR=1` or `config set color never`) |
-| `--debug` | Log every request as `METHOD path → status (ms)` and the stack of a failure to stderr. Tokens, passwords, secrets and keys are masked as `****` |
+| Option                     | Meaning                                                                                                                                         |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--env <name>`             | Run this one command against another saved environment (see [Environments](#environments))                                                      |
+| `-p, --project <id\|name>` | Use this project instead of the active one, without switching                                                                                   |
+| `-o, --output <format>`    | `table` (default), `json` or `yaml`. `--json` is the same as `-o json`                                                                          |
+| `-q, --quiet`              | Print only the primary id, for `$(…)`: the conversation id of `run --no-wait`, the new or deleted id                                            |
+| `--yes`                    | Don't ask before deleting, removing or overwriting (required outside a terminal)                                                                |
+| `--no-color`               | No ANSI colours (also `NO_COLOR=1` or `config set color never`)                                                                                 |
+| `--debug`                  | Log every request as `METHOD path → status (ms)` and the stack of a failure to stderr. Tokens, passwords, secrets and keys are masked as `****` |
 
 Global options (`-q`, `--yes`, `--no-color`, `--debug`, `--env`) may come before or after the command.
 
@@ -121,7 +121,14 @@ hints and warnings go to stderr, and no spinner is drawn when stdout is not a te
 `-o json` (or `--json`) an error is printed to stderr as one JSON line and stdout stays empty:
 
 ```json
-{"error":{"status":403,"code":"TOKEN_SCOPE_OPERATION","message":"This token is not allowed to do this (TOKEN_SCOPE_OPERATION). …","exit":4}}
+{
+  "error": {
+    "status": 403,
+    "code": "TOKEN_SCOPE_OPERATION",
+    "message": "This token is not allowed to do this (TOKEN_SCOPE_OPERATION). …",
+    "exit": 4
+  }
+}
 ```
 
 The default of `-o` for `agents get|versions`, `pipelines list|get|versions|run`, `agents run`
@@ -153,14 +160,14 @@ elitea-cli login --url https://dev.example.com       # skip the URL question
 echo "$TOKEN" | elitea-cli login --url https://dev.example.com --token-stdin -p "My project"
 ```
 
-| Option | Meaning |
-|---|---|
-| `--url <url>` | EliteA server URL |
-| `--env <name>` | Log in to this saved environment |
-| `-p, --project <id\|name>` | Project to use (otherwise you pick it from a list) |
-| `--token-stdin` | Read the token from stdin instead of asking |
-| `--no-browser` | Don't open the token page in a browser |
-| `--allow-http` | Allow a plain `http://` server when there is no terminal to confirm |
+| Option                     | Meaning                                                             |
+| -------------------------- | ------------------------------------------------------------------- |
+| `--url <url>`              | EliteA server URL                                                   |
+| `--env <name>`             | Log in to this saved environment                                    |
+| `-p, --project <id\|name>` | Project to use (otherwise you pick it from a list)                  |
+| `--token-stdin`            | Read the token from stdin instead of asking                         |
+| `--no-browser`             | Don't open the token page in a browser                              |
+| `--allow-http`             | Allow a plain `http://` server when there is no terminal to confirm |
 
 ### `logout`
 
@@ -213,16 +220,16 @@ elitea-cli agents list --status published --status draft
 elitea-cli agents list --mine --limit 5 -o json
 ```
 
-| Option | Meaning |
-|---|---|
-| `--type <agent\|pipeline>` | Only agents or only pipelines (default: both) |
-| `-s, --search <text>` | Only items whose name matches the text |
-| `--tag <name>` | Only items with this tag. Repeatable: all given tags must match |
-| `--status <status>` | Only items with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`. Repeatable |
-| `--mine` | Only items you authored |
-| `--limit <n>` | Show at most n items |
-| `--in-folder <folder>` | Only items in this [EliteA folder](#folders) (name or id); `none` = items in no folder |
-| `-p`, `-o`, `--json` | See [shared options](#options-shared-by-most-commands) |
+| Option                     | Meaning                                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `--type <agent\|pipeline>` | Only agents or only pipelines (default: both)                                                                                           |
+| `-s, --search <text>`      | Only items whose name matches the text                                                                                                  |
+| `--tag <name>`             | Only items with this tag. Repeatable: all given tags must match                                                                         |
+| `--status <status>`        | Only items with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`. Repeatable |
+| `--mine`                   | Only items you authored                                                                                                                 |
+| `--limit <n>`              | Show at most n items                                                                                                                    |
+| `--in-folder <folder>`     | Only items in this [EliteA folder](#folders) (name or id); `none` = items in no folder                                                  |
+| `-p`, `-o`, `--json`       | See [shared options](#options-shared-by-most-commands)                                                                                  |
 
 ### `agents get <agent>`: show configuration
 
@@ -235,10 +242,10 @@ elitea-cli agents get "Code reviewer" --agent-version v2     # another version, 
 elitea-cli agents get "Code reviewer" -o json > reviewer.json
 ```
 
-| Option | Meaning |
-|---|---|
-| `--agent-version <name\|id>` | Version to show (default: the default version) |
-| `-o json\|yaml` | The version object exactly as EliteA returns it, plus `cli: {default_version, agent}` |
+| Option                       | Meaning                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| `--agent-version <name\|id>` | Version to show (default: the default version)                                        |
+| `-o json\|yaml`              | The version object exactly as EliteA returns it, plus `cli: {default_version, agent}` |
 
 ### `agents versions <agent>`: list versions
 
@@ -265,14 +272,14 @@ elitea-cli agents run 42 "Nightly report" --no-wait          # print the convers
 elitea-cli agents run 42 "Hi" -o json | jq -r .answer
 ```
 
-| Option | Meaning |
-|---|---|
-| `[message]` / `-f, --file <path>` | The input: as an argument, from a file, or from stdin with `-f -`. Required, must not be empty |
-| `--agent-version <name\|id>` | Version to run (default: the default version) |
-| `--var <key=value>` | Set a variable of the version for this run only. Repeatable. Unknown names exit 2 and list the version's variables |
-| `--timeout <minutes>` | Stop waiting after this long, 1–240 (default: `ELITEA_CLI_TIMEOUT`, then `config set timeout`, else 30). The run itself goes on |
-| `--no-wait` | Return as soon as EliteA accepts the message: prints the conversation id (exit 0) |
-| `-o json\|yaml` | `{status, answer, conversation_id, conversation_url, agent, version}` |
+| Option                            | Meaning                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `[message]` / `-f, --file <path>` | The input: as an argument, from a file, or from stdin with `-f -`. Required, must not be empty                                  |
+| `--agent-version <name\|id>`      | Version to run (default: the default version)                                                                                   |
+| `--var <key=value>`               | Set a variable of the version for this run only. Repeatable. Unknown names exit 2 and list the version's variables              |
+| `--timeout <minutes>`             | Stop waiting after this long, 1–240 (default: `ELITEA_CLI_TIMEOUT`, then `config set timeout`, else 30). The run itself goes on |
+| `--no-wait`                       | Return as soon as EliteA accepts the message: prints the conversation id (exit 0)                                               |
+| `-o json\|yaml`                   | `{status, answer, conversation_id, conversation_url, agent, version}`                                                           |
 
 ### `agents chat [agent] [message]`: chat
 
@@ -283,20 +290,20 @@ elitea-cli agents chat "Code reviewer" "Hi" --json  # one question, one answer: 
 elitea-cli agents chat "Code reviewer" "And the tests?" -c 1234   # continue conversation 1234
 ```
 
-| Option | Meaning |
-|---|---|
-| `--agent-version <name>` | Agent version (default: the default version) |
-| `-c, --conversation <id>` | Continue an existing conversation |
-| `--json` | One-shot mode: print `{answer, conversation_id, agent}` |
+| Option                    | Meaning                                                 |
+| ------------------------- | ------------------------------------------------------- |
+| `--agent-version <name>`  | Agent version (default: the default version)            |
+| `-c, --conversation <id>` | Continue an existing conversation                       |
+| `--json`                  | One-shot mode: print `{answer, conversation_id, agent}` |
 
 Commands inside the interactive chat:
 
-| Command | |
-|---|---|
-| `/new` | Start a new conversation with the same agent |
-| `/agent` | Switch to another agent |
-| `/help` | Show these commands |
-| `/exit`, `/quit` | Leave |
+| Command          |                                              |
+| ---------------- | -------------------------------------------- |
+| `/new`           | Start a new conversation with the same agent |
+| `/agent`         | Switch to another agent                      |
+| `/help`          | Show these commands                          |
+| `/exit`, `/quit` | Leave                                        |
 
 Use `chat` to talk to an agent and `run` to call it from scripts: `run` always starts a new
 conversation, has a timeout, `--var`, `--no-wait` and exit codes for every outcome.
@@ -327,11 +334,11 @@ elitea-cli pipelines get "Release notes" --yaml-only > release-notes.yaml   # ju
 elitea-cli pipelines get "Release notes" -o json
 ```
 
-| Option | Meaning |
-|---|---|
-| `--agent-version <name\|id>` | Version to show (default: the default version) |
-| `--yaml-only` | Print only the pipeline YAML, e.g. to save it as a file |
-| `-o json\|yaml` | The version object exactly as EliteA returns it |
+| Option                       | Meaning                                                 |
+| ---------------------------- | ------------------------------------------------------- |
+| `--agent-version <name\|id>` | Version to show (default: the default version)          |
+| `--yaml-only`                | Print only the pipeline YAML, e.g. to save it as a file |
+| `-o json\|yaml`              | The version object exactly as EliteA returns it         |
 
 ### `pipelines versions <pipeline>`
 
@@ -413,7 +420,7 @@ A file never renames a version.
   A toolkit id that doesn't exist → exit 5, nothing sent. EliteA changes toolkits one by one: if
   it refuses one part-way, the CLI says what was already applied and exits 6.
 - A published version can't be changed: EliteA's text and `Create a new version with
-  elitea-cli agents version create`, exit 6.
+elitea-cli agents version create`, exit 6.
 - Before saving, the version is read again. If someone saved it since (its instructions changed),
   you are asked `… was changed on the server since you opened it. Overwrite?`. Outside a terminal,
   or on no, nothing is sent (exit 6); `--yes` overwrites.
@@ -499,14 +506,14 @@ elitea-cli skills run release-notes -f diff.txt --model gpt-5-mini
 Lists the project's skills, newest first, all pages. Columns: `ID NAME PUBLISHED TAGS DESCRIPTION
 FOLDER` (`PUBLISHED` = yes when a version is published; `FOLDER`: the [EliteA folder](#folders)). None → `No skills found` on stderr, `[]` in JSON.
 
-| Option | Meaning |
-|---|---|
-| `-s, --search <text>` | Only skills whose name or description matches |
-| `--tag <name>` | Only skills with this tag. Repeatable: all must match. An unknown tag exits 5 |
-| `--status <status>` | Only skills with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`, `embedded`. Repeatable |
-| `--mine` | Only skills where you authored a version |
-| `--limit <n>` | Show at most n skills |
-| `--in-folder <folder>` | Only skills in this [EliteA folder](#folders); `none` = in no folder |
+| Option                 | Meaning                                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-s, --search <text>`  | Only skills whose name or description matches                                                                                                        |
+| `--tag <name>`         | Only skills with this tag. Repeatable: all must match. An unknown tag exits 5                                                                        |
+| `--status <status>`    | Only skills with a version in this status: `draft`, `published`, `on_moderation`, `rejected`, `user_approval`, `unpublished`, `embedded`. Repeatable |
+| `--mine`               | Only skills where you authored a version                                                                                                             |
+| `--limit <n>`          | Show at most n skills                                                                                                                                |
+| `--in-folder <folder>` | Only skills in this [EliteA folder](#folders); `none` = in no folder                                                                                 |
 
 ### `skills get <skill>` / `skills versions <skill>`
 
@@ -522,13 +529,13 @@ the default version.
 **Runs the skill alone: its instructions are the system prompt; no tools are available.** The run
 is saved to the skill's Run History in EliteA as an API run by you.
 
-| Option | Meaning |
-|---|---|
-| `[message]` / `-f, --file <path>` | The input: as an argument, from a file, or from stdin with `-f -`. Required, must not be empty |
-| `--skill-version <name\|id>` | Version to run (default: the default version) |
-| `--model <name>` | A model from `elitea-cli models`; else the version's run model, else the project default. A model not in the project exits 5 and nothing is sent. When EliteA ran another model, stderr says `Model '<name>' was not available; the project default ran` |
-| `--timeout <minutes>` | Stop waiting after this long, 1–240 (default: `ELITEA_CLI_TIMEOUT`, then `config set timeout`, else 30). Then `The skill is still running on EliteA; see its Run History`, exit 8; the run goes on |
-| `-o json\|yaml` | `{status, answer, skill, version, model, model_fallback}` |
+| Option                            | Meaning                                                                                                                                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[message]` / `-f, --file <path>` | The input: as an argument, from a file, or from stdin with `-f -`. Required, must not be empty                                                                                                                                                           |
+| `--skill-version <name\|id>`      | Version to run (default: the default version)                                                                                                                                                                                                            |
+| `--model <name>`                  | A model from `elitea-cli models`; else the version's run model, else the project default. A model not in the project exits 5 and nothing is sent. When EliteA ran another model, stderr says `Model '<name>' was not available; the project default ran` |
+| `--timeout <minutes>`             | Stop waiting after this long, 1–240 (default: `ELITEA_CLI_TIMEOUT`, then `config set timeout`, else 30). Then `The skill is still running on EliteA; see its Run History`, exit 8; the run goes on                                                       |
+| `-o json\|yaml`                   | `{status, answer, skill, version, model, model_fallback}`                                                                                                                                                                                                |
 
 ### Skills as files: `create`, `update`, `edit`
 
@@ -551,13 +558,13 @@ elitea-cli skills edit release-notes                      # the version as YAML 
   clears them). Server fields (`id`, `status`, `author`, `created_at`, `cli`, …) are ignored, only
   changed fields are sent, and fields the file leaves out keep their value. `--dry-run` prints a
   unified diff and sends nothing. A file of another version exits 6 (`update does not rename
-  versions`). A published version gets EliteA's text and `Create a new version with elitea-cli skills
-  version create`, exit 6. When the description and the version both change, the description is saved
+versions`). A published version gets EliteA's text and `Create a new version with elitea-cli skills
+version create`, exit 6. When the description and the version both change, the description is saved
   first; if EliteA then refuses the version, you get `Saved the description; the version was not
-  saved: <reason>`, exit 6, and running it again saves the rest.
+saved: <reason>`, exit 6, and running it again saves the rest.
 - Before saving, the version is read again. If its instructions, tags or run settings changed since
   the file was read, you are asked `<skill>/<version> was changed on the server since you opened it.
-  Overwrite?`. Outside a terminal, or on no, nothing is sent (exit 6); `--yes` overwrites.
+Overwrite?`. Outside a terminal, or on no, nothing is sent (exit 6); `--yes` overwrites.
 - **edit** opens description, instructions, tags and run settings in a 0600 temp file and saves by
   the same rules; a refusal asks `Edit again?`. It needs a terminal: in scripts use `update -f`.
 
@@ -598,6 +605,7 @@ skills/release-notes/
 name: release-notes
 description: Writes release notes from merged PRs
 ---
+
 Write release notes. Use templates/notes.md as the layout.
 ```
 
@@ -611,19 +619,19 @@ elitea-cli skills files release-notes                       # PATH SIZE TEXT SHA
 elitea-cli agents skills add "Release bot" release-notes
 ```
 
-| Command | What it does |
-|---|---|
-| `skills files <skill>` | `PATH SIZE TEXT SHA256` (sizes in bytes, sha256 cut to 12 characters; full in `-o json`) |
-| `skills create <folder> [--dry-run]` | A new skill with version `base` and every file. All or nothing |
-| `skills pull <skill> <folder> [--force]` | Write SKILL.md (as EliteA exports it) and every file, byte for byte |
-| `skills push <skill> <folder> [--delete] [--dry-run]` | Upload new and changed files, the instructions and description, to a draft version |
-| `skills export <skill> [-O <file>] [--force]` | Save EliteA's `.md` (no files) or `.zip` (`<name>/SKILL.md` + files) |
-| `skills import <file>` | Create skills from a `.md`, `.zip` or `.skill`; a Claude plugin ZIP creates all its skills |
-| `agents skills add <agent> <skill> [--skill-version <v>] [--agent-version <v>]` | Attach a skill version to an agent version |
-| `agents skills remove <agent> <skill> [--agent-version <v>]` | Detach it |
+| Command                                                                         | What it does                                                                               |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `skills files <skill>`                                                          | `PATH SIZE TEXT SHA256` (sizes in bytes, sha256 cut to 12 characters; full in `-o json`)   |
+| `skills create <folder> [--dry-run]`                                            | A new skill with version `base` and every file. All or nothing                             |
+| `skills pull <skill> <folder> [--force]`                                        | Write SKILL.md (as EliteA exports it) and every file, byte for byte                        |
+| `skills push <skill> <folder> [--delete] [--dry-run]`                           | Upload new and changed files, the instructions and description, to a draft version         |
+| `skills export <skill> [-O <file>] [--force]`                                   | Save EliteA's `.md` (no files) or `.zip` (`<name>/SKILL.md` + files)                       |
+| `skills import <file>`                                                          | Create skills from a `.md`, `.zip` or `.skill`; a Claude plugin ZIP creates all its skills |
+| `agents skills add <agent> <skill> [--skill-version <v>] [--agent-version <v>]` | Attach a skill version to an agent version                                                 |
+| `agents skills remove <agent> <skill> [--agent-version <v>]`                    | Detach it                                                                                  |
 
 - **SKILL.md** needs `name` and `description` in its frontmatter (else `SKILL.md needs 'name' and
-  'description' in its frontmatter`, exit 6). The name is lowercase letters, digits and hyphens, at
+'description' in its frontmatter`, exit 6). The name is lowercase letters, digits and hyphens, at
   most 64 characters, without `claude` or `anthropic`. On EliteA SKILL.md is the version's
   instructions, not a file. As in any YAML, quote a description that has ` #` or `: ` in it.
 - **Not sent**: `.git/`, `.DS_Store`, `__MACOSX/`, `.eliteaignore` itself and the paths it names.
@@ -633,15 +641,15 @@ elitea-cli agents skills add "Release bot" release-notes
 - **create** sends the folder as one package; EliteA creates the skill and all its files in one
   step, so a refused file (size, count, instructions length) leaves no skill and names the file,
   exit 6. A name another skill has is allowed: `Note: another skill is named '<name>' (<id>). To
-  update it instead: elitea-cli skills push <id> <folder>`.
+update it instead: elitea-cli skills push <id> <folder>`.
 - **pull** writes into an empty folder (or one with only `.git/`); otherwise `<folder> is not empty;
-  use --force`, exit 6. With `--force` SKILL.md and the skill's files are replaced; other local files
+use --force`, exit 6. With `--force` SKILL.md and the skill's files are replaced; other local files
   stay. A pull checks each file's sha256 against EliteA before it writes anything.
 - **push** compares sha256 and sends only what differs; then the description and instructions. A
   second push with no change → `No changes`, exit 0. Files only on EliteA are kept and listed as
   `Only on ELITEA: <path> (use --delete to remove)`; `--delete` deletes them. Refused before
   anything is sent: a published version (`Version '<v>' is published and can't change. Create a
-  draft: elitea-cli skills version create <skill> <new name>`), a SKILL.md that names another skill,
+draft: elitea-cli skills version create <skill> <new name>`), a SKILL.md that names another skill,
   or one pulled from another version (its `metadata.elitea-version`). A push that stops part-way
   prints what was applied and what was not (exit 6); running it again finishes the rest.
 - **Limits** (EliteA's, admin-configurable; defaults): a file at most 10 MB, a version at most
@@ -652,7 +660,7 @@ elitea-cli agents skills add "Release bot" release-notes
   EliteA's refusal, exit 6; `remove` of a skill that is not attached → exit 5. Pipelines take no
   skills: `pipelines skills …` → `Skills attach to agents only`, exit 2.
 - **Roles**: a viewer can `files`, `pull` and `export`; `create`, `push`, `import` and `agents
-  skills` need an editor or admin (else exit 4). With a scoped token these writes need `build`.
+skills` need an editor or admin (else exit 4). With a scoped token these writes need `build`.
 
 ## Credentials
 
@@ -688,7 +696,7 @@ The file uses EliteA's shape. Leave secret fields **out of the file**:
 
 ```yaml
 # jira-cred.yaml
-elitea_title: jira_el        # unique id: letters, digits, _
+elitea_title: jira_el # unique id: letters, digits, _
 label: Jira EL
 type: jira
 data:
@@ -708,7 +716,7 @@ elitea-cli credentials create -f jira-cred.yaml --secret api_key      # in a ter
 - `--secret-env <field>=<VAR>` takes the value from an environment variable; unset or empty → exit 2.
 - No option takes a secret value itself (it would land in the shell history).
 - A secret field with a value in the file → `Secret field must come from --secret or --secret-env,
-  not from the file`, exit 2, nothing sent. `****` in the file → exit 2 as well.
+not from the file`, exit 2, nothing sent. `****` in the file → exit 2 as well.
 
 `update` changes only what the file gives; everything else, secrets included, keeps its stored
 value. A file from `credentials get -o yaml` works once its `****` lines are removed. A field set to
@@ -765,10 +773,10 @@ id or name.
 # jira-toolkit.yaml
 type: jira
 name: Jira EL
-credential: Jira EL                 # a credential title or label
+credential: Jira EL # a credential title or label
 settings:
   limit: 10
-  selected_tools: [search_using_jql, create_issue]   # omitted or []: every tool
+  selected_tools: [search_using_jql, create_issue] # omitted or []: every tool
 ```
 
 ```sh
@@ -780,8 +788,8 @@ elitea-cli toolkits create -f squad.yaml --secret-env access_key=SQUAD_KEY
 - `credential:` is looked up among this project's credentials first, then your personal ones,
   then those shared from the public project; only credentials of the type the toolkit needs count.
   No match → `Credential <title> not found in project <id>`, two at the same level → `matches
-  several`, both exit 5, nothing created. Setting the field yourself (`settings.jira_configuration:
-  {elitea_title, private}`) works too.
+several`, both exit 5, nothing created. Setting the field yourself (`settings.jira_configuration:
+{elitea_title, private}`) works too.
 - Secret settings (`toolkits types <type>` marks them) come from `--secret <setting>` or
   `--secret-env <setting>=<VAR>`, as for credentials. A value in the file or `****` → exit 2.
 - An unknown tool in `selected_tools` → exit 6, nothing sent. EliteA's refusals (a missing required
@@ -837,19 +845,19 @@ elitea-cli indexes run "Confluence EL" docs --wait
 elitea-cli indexes search "Confluence EL" docs "release process" --top 5
 ```
 
-| Command | What it does |
-|---|---|
-| `indexes list [<toolkit>]` | `NAME STATE INDEXED UPDATED SCHEDULED` (`INDEXED` = indexed/total items, `?` while the total is unknown; `(stale)` after 5 minutes without progress). No toolkit: every toolkit that indexes, with a `TOOLKIT` column |
-| `indexes status <toolkit> <index>` | State, items indexed / skipped / total, chunks, last update, the error; `--check` exits by state for CI |
-| `indexes get <toolkit> <index>` | Adds the saved settings, the last successful run, whether it is scheduled and the last 10 runs (`--history n\|all`); `-o yaml` is the file `update -f` takes |
-| `indexes create <toolkit> <index>` | Start the first run of a new index; settings with `-f <file>` ([examples/index.yaml](examples/index.yaml)) and `--set key=value` |
-| `indexes run <toolkit> <index>` | Re-index with the saved settings: new and changed items, or every item with `--clean` (asks first) |
-| `indexes update <toolkit> <index> -f <file>` | Save the settings the next run and the schedule use; `--dry-run` prints the diff. Starts no run |
-| `indexes edit <toolkit> <index>` | The saved settings as YAML in `$VISUAL`/`$EDITOR` |
-| `indexes stop <toolkit> <index>` | Stop its run: items of this run are removed, earlier data stays |
-| `indexes delete <toolkit> <index>` | Delete it with all its data and its schedule (a running one is stopped first) |
+| Command                                      | What it does                                                                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `indexes list [<toolkit>]`                   | `NAME STATE INDEXED UPDATED SCHEDULED` (`INDEXED` = indexed/total items, `?` while the total is unknown; `(stale)` after 5 minutes without progress). No toolkit: every toolkit that indexes, with a `TOOLKIT` column                                   |
+| `indexes status <toolkit> <index>`           | State, items indexed / skipped / total, chunks, last update, the error; `--check` exits by state for CI                                                                                                                                                 |
+| `indexes get <toolkit> <index>`              | Adds the saved settings, the last successful run, whether it is scheduled and the last 10 runs (`--history n\|all`); `-o yaml` is the file `update -f` takes                                                                                            |
+| `indexes create <toolkit> <index>`           | Start the first run of a new index; settings with `-f <file>` ([examples/index.yaml](examples/index.yaml)) and `--set key=value`                                                                                                                        |
+| `indexes run <toolkit> <index>`              | Re-index with the saved settings: new and changed items, or every item with `--clean` (asks first)                                                                                                                                                      |
+| `indexes update <toolkit> <index> -f <file>` | Save the settings the next run and the schedule use; `--dry-run` prints the diff. Starts no run                                                                                                                                                         |
+| `indexes edit <toolkit> <index>`             | The saved settings as YAML in `$VISUAL`/`$EDITOR`                                                                                                                                                                                                       |
+| `indexes stop <toolkit> <index>`             | Stop its run: items of this run are removed, earlier data stays                                                                                                                                                                                         |
+| `indexes delete <toolkit> <index>`           | Delete it with all its data and its schedule (a running one is stopped first)                                                                                                                                                                           |
 | `indexes search <toolkit> [<index>] <query>` | `SCORE SOURCE TEXT`; no index = every index of the toolkit. `--top`, `--cut-off 0–1`, `--filter <json>`, `--full-text`, `--fields`; `--stepback` (the LLM rewrites the query) or `--summary` (the LLM answers; prints only the answer); both use tokens |
-| `indexes check <toolkit> <index>` | Has the source changed since the last run? `Up to date`, `New items only`, `Items changed or removed` or `Could not check every item`, with the counts. Confluence, Jira and SharePoint only |
+| `indexes check <toolkit> <index>`            | Has the source changed since the last run? `Up to date`, `New items only`, `Items changed or removed` or `Could not check every item`, with the counts. Confluence, Jira and SharePoint only                                                            |
 
 - **Names**: the toolkit as everywhere (id, exact name, any case, a unique part); the index by its
   exact name, 1–32 characters. Unknown index → `No index 'x' in <toolkit>. Indexes: …`, exit 5. A
@@ -870,7 +878,7 @@ elitea-cli indexes search "Confluence EL" docs "release process" --top 5
   1 failed or cancelled, 1 when the run stopped without finishing (its worker is gone, or no
   progress for 5 minutes), 8 when `--timeout` (1–240 minutes, default 30) passed: the run goes on.
   Ctrl-C stops waiting only (exit 130). A run already going → EliteA's text and `Stop it with
-  elitea-cli indexes stop …`, exit 6. `--clean` is saved as `clean_index: true` with the run; with
+elitea-cli indexes stop …`, exit 6. `--clean` is saved as `clean_index: true` with the run; with
   `--wait` the CLI sets it back to `false` when the run ends, so scheduled runs stay incremental.
 - **Stop, delete, `--clean`** ask first; `--yes` skips; without a terminal and without `--yes` →
   exit 2, nothing sent. An index that is not running → `'docs' is not running`, exit 0. Agents that
@@ -897,11 +905,11 @@ elitea-cli agents subagents add 42 "Docs pipeline" --agent-version v3
 elitea-cli agents subagents remove "Release bot" "Changelog writer"
 ```
 
-| Command | What it does |
-|---|---|
-| `agents subagents list <agent> [--agent-version <v>]` | The agents and pipelines this version calls; `-o json` → `[{id, name, version_id, type}]` |
-| `agents subagents add <agent> <subagent> [--subagent-version <v>] [--agent-version <v>]` | Add an agent or pipeline (its default version unless `--subagent-version`) |
-| `agents subagents remove <agent> <subagent> [--agent-version <v>]` | Remove it |
+| Command                                                                                  | What it does                                                                              |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `agents subagents list <agent> [--agent-version <v>]`                                    | The agents and pipelines this version calls; `-o json` → `[{id, name, version_id, type}]` |
+| `agents subagents add <agent> <subagent> [--subagent-version <v>] [--agent-version <v>]` | Add an agent or pipeline (its default version unless `--subagent-version`)                |
+| `agents subagents remove <agent> <subagent> [--agent-version <v>]`                       | Remove it                                                                                 |
 
 - `agents get` shows them under `Sub-agents:`, apart from the toolkits.
 - EliteA refuses, exit 6, with its own message: an agent as its own sub-agent; a sub-agent that
@@ -939,8 +947,7 @@ elitea-cli chats delete 1234 1235 --yes
 The chat list of the web UI: public chats of the project and the private ones you are in (all
 of them for a project admin), most recently updated first. Columns: `ID NAME PARTICIPANTS
 UPDATED RUNNING`: `PARTICIPANTS` are the agents in it, `UPDATED` is local time, `RUNNING` is
-`yes` while a reply is being written. `--search <text>` matches the name, `--limit N` (default
-20) caps the rows. `-o json|yaml`: `[{id, uuid, name, agents[{id, name, project_id}], created_at,
+`yes` while a reply is being written. `--search <text>` matches the name, `--limit N` (default 20) caps the rows. `-o json|yaml`: `[{id, uuid, name, agents[{id, name, project_id}], created_at,
 updated_at, running, private, author_id, messages}]`. No chats → `No chats found` on stderr, `[]`.
 
 ### `chats show <id>`
@@ -987,41 +994,41 @@ elitea-cli artifacts download test-data report.md -O ./out/report.md
 elitea-cli artifacts rm test-data old.json --yes
 ```
 
-| Command | What it does |
-|---|---|
-| `artifacts buckets` / `buckets list` | `NAME SIZE EXPIRES SIZE UPDATED` |
+| Command                                                  | What it does                               |
+| -------------------------------------------------------- | ------------------------------------------ |
+| `artifacts buckets` / `buckets list`                     | `NAME SIZE EXPIRES SIZE UPDATED`           |
 | `artifacts buckets create <name> [--retention <period>]` | Create a bucket (default retention 1 year) |
-| `artifacts buckets retention <bucket> <period>` | Change how long its files are kept |
-| `artifacts buckets delete <bucket>` | Delete a bucket **and all its files** |
-| `artifacts ls <bucket>` | `NAME SIZE MODIFIED`, sorted by name |
-| `artifacts upload <bucket> <file>…` | Upload files under their base names |
-| `artifacts download <bucket> <name> [-O <path>\|-]` | Download a file byte for byte |
-| `artifacts rm <bucket> <name>…` | Delete files (never the bucket) |
-| `artifacts mv <bucket> <old> <new>` | Rename a file (same folder) |
+| `artifacts buckets retention <bucket> <period>`          | Change how long its files are kept         |
+| `artifacts buckets delete <bucket>`                      | Delete a bucket **and all its files**      |
+| `artifacts ls <bucket>`                                  | `NAME SIZE MODIFIED`, sorted by name       |
+| `artifacts upload <bucket> <file>…`                      | Upload files under their base names        |
+| `artifacts download <bucket> <name> [-O <path>\|-]`      | Download a file byte for byte              |
+| `artifacts rm <bucket> <name>…`                          | Delete files (never the bucket)            |
+| `artifacts mv <bucket> <old> <new>`                      | Rename a file (same folder)                |
 
 - **Retention**: a whole number and a unit, `d`, `w`, `m` or `y`: `30d`, `2w`, `6m`, `1y`. Anything
   else (`10x`, `0d`) → `Retention must be a number followed by d, w, m or y`, exit 2, nothing sent.
   Files older than the period are deleted by EliteA; it warns one day before. A period above the
   project's data retention limit → EliteA's `The data retention limit allowed in the project has
-  been exceeded`, exit 4.
+been exceeded`, exit 4.
 - **Bucket names**: EliteA lower-cases the name and removes `_` and spaces, then it must be lower
   case letters, digits and hyphens starting with a letter; `create` prints the name it stored.
   Sizes are EliteA's own strings, stored and recalculated by EliteA, not live: a new bucket shows
   `0B` and `SIZE UPDATED` is `—` until it is measured.
 - **Overwriting**: `upload` never replaces an existing file by default. In a terminal it asks
   `<name> already exists in <bucket>. Replace it?`; in a script it fails with `<name> already exists
-  in <bucket>; use --overwrite` (exit 6). `--overwrite` replaces without asking. Several files are
+in <bucket>; use --overwrite` (exit 6). `--overwrite` replaces without asking. Several files are
   uploaded one by one: a failure does not stop the others, the summary prints `Uploaded: …` and
   `Failed: <name> (<reason>)`, and the exit code is that of the first failure (0 when all
   succeeded). Folders are not uploaded (`<path> is not a file`, exit 2).
 - **Missing buckets**: `upload` to a bucket that does not exist fails (`Bucket '<name>' not
-  found`, exit 5) unless `--create`, which creates it with the 1-year retention first.
+found`, exit 5) unless `--create`, which creates it with the 1-year retention first.
 - **Download**: saves to `./<name>`, or to `-O <file>`, or into `-O <folder>/`; `-O -` writes to
   stdout. The file is streamed to a temporary file next to the target and renamed when complete, so
   a failed or cancelled download leaves nothing behind. An existing local file → exit 6 unless
   `--force`. A file that is not in the bucket → `<name> not found in <bucket>`, exit 5.
 - **Deleting**: `rm` and `buckets delete` ask first (`Delete 2 files from <bucket>?`, `Delete
-  bucket '<name>' and its N files?`); `--yes` skips the question and is required without a
+bucket '<name>' and its N files?`); `--yes` skips the question and is required without a
   terminal. `rm` needs at least one file name: `rm <bucket>` alone exits 2 and sends nothing,
   because EliteA's delete without names removes the whole bucket. Names that are not in the bucket
   fail with exit 5; the others are deleted.
@@ -1032,11 +1039,11 @@ elitea-cli artifacts rm test-data old.json --yes
 - **Roles**: what a role may do is EliteA's project setting (`configuration.artifacts.artifacts.view|create|edit|delete`);
   a command your role lacks → EliteA's 403, exit 4. A viewer can always `buckets list`, `ls` and
   `download`. A bucket where your S3 credential is read-only → `You have read-only permission for
-  this bucket`, exit 4. With a scoped token, writes need the `build` operation.
+this bucket`, exit 4. With a scoped token, writes need the `build` operation.
 - **Special buckets**: `skill-files` belongs to the platform: it is not listed, and writing to it
   → `This bucket is managed by the platform`, exit 4. The `attachments` bucket holds chat
   attachments: it is listed and readable, and a change to it first prints `Warning: This is the
-  chat attachments bucket; files here belong to conversations`. A project that renamed its
+chat attachments bucket; files here belong to conversations`. A project that renamed its
   attachments bucket (secret `default_attachment_bucket`) gets no warning: the CLI cannot read it.
 - File names with `%` are sent as typed (EliteA decodes the names in its query parameters twice;
   the CLI encodes them twice).
@@ -1147,15 +1154,15 @@ and skills into another project, and records where it came from: `agents get` on
 
 ### Exit codes
 
-| Exit | When |
-|---|---|
-| 0 | Done (a declined chat import too) |
-| 1 | A chat upload failed twice on the same part |
-| 2 | Bad usage: another file type, not an export, `--agent-version` with several items, the same or the public project as fork target, no `--to-project`/`--yes` outside a terminal |
-| 4 | No rights: import and fork need editor; private chats need their owner |
-| 5 | Unknown name or version; a pipeline given to `agents …` (or the reverse) |
-| 6 | The local file exists (use `--force`); something was not imported or forked; the platform refused the file |
-| 130 | Ctrl-C (a chat upload is discarded) |
+| Exit | When                                                                                                                                                                           |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | Done (a declined chat import too)                                                                                                                                              |
+| 1    | A chat upload failed twice on the same part                                                                                                                                    |
+| 2    | Bad usage: another file type, not an export, `--agent-version` with several items, the same or the public project as fork target, no `--to-project`/`--yes` outside a terminal |
+| 4    | No rights: import and fork need editor; private chats need their owner                                                                                                         |
+| 5    | Unknown name or version; a pipeline given to `agents …` (or the reverse)                                                                                                       |
+| 6    | The local file exists (use `--force`); something was not imported or forked; the platform refused the file                                                                     |
+| 130  | Ctrl-C (a chat upload is discarded)                                                                                                                                            |
 
 Claude Code, Codex and Copilot ask before every export, import or fork command (`--dry-run` and
 `--summary` too).
@@ -1191,17 +1198,17 @@ spaces). A number is tried as an id first, then as a name. Unknown → `No folde
 Folders: …` or `No folder with id <n>`, exit 5; with `--type`, an id of another type → exit 6.
 Items are named as in their own commands (id, name, any case, a unique part).
 
-| Command | What it does |
-|---|---|
-| `folders list [--type t] [-s text]` | `ID NAME ITEMS PINNED ACCESS`, pinned first, then by name. Without `--type`: all six types, `TYPE` first (a type that can't be read is named on stderr, exit 1). `-o json`: the platform's folders plus `type` |
-| `folders show <folder> [--type t]` | The folder (type, pinned, access, item count) and every item: `ID NAME`. An item the list doesn't return (hidden, just deleted) shows `(not available)`. `-o json`: `{folder, items: [{id, name}]}` |
-| `folders create <name> --type t` | 1–128 characters after trimming, unique (any case) among folders of the type. `-q` prints the id |
-| `folders rename <folder> <new name>` | Keeps the pin and the items. A name another folder of the type has → exit 6 (checked first); the same name → `No changes` |
-| `folders pin\|unpin <folder>` | **The pin is shared**: the folder moves to the top for everyone in the project |
-| `folders delete <folder> [--yes]` | Asks `Delete folder '<n>'? Its <k> item(s) are not deleted; they go back to the <List> list.`; no terminal without `--yes` → exit 2. The items stay, in no folder |
-| `folders move <item>… --to <folder> --type t` | Into the folder; an item in another folder leaves it. Already there → said, not sent. `--type` may be left out when `--to` is an id |
-| `folders remove <item>… --type t` | Out of their folder; an item in no folder is said, not sent. Items are never deleted |
-| `agents\|pipelines\|skills\|toolkits\|credentials move <item>… --to-folder <f> \| --no-folder` | The same, for the command's type (`toolkits move --mcp` for MCPs) |
+| Command                                                                                        | What it does                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `folders list [--type t] [-s text]`                                                            | `ID NAME ITEMS PINNED ACCESS`, pinned first, then by name. Without `--type`: all six types, `TYPE` first (a type that can't be read is named on stderr, exit 1). `-o json`: the platform's folders plus `type` |
+| `folders show <folder> [--type t]`                                                             | The folder (type, pinned, access, item count) and every item: `ID NAME`. An item the list doesn't return (hidden, just deleted) shows `(not available)`. `-o json`: `{folder, items: [{id, name}]}`            |
+| `folders create <name> --type t`                                                               | 1–128 characters after trimming, unique (any case) among folders of the type. `-q` prints the id                                                                                                               |
+| `folders rename <folder> <new name>`                                                           | Keeps the pin and the items. A name another folder of the type has → exit 6 (checked first); the same name → `No changes`                                                                                      |
+| `folders pin\|unpin <folder>`                                                                  | **The pin is shared**: the folder moves to the top for everyone in the project                                                                                                                                 |
+| `folders delete <folder> [--yes]`                                                              | Asks `Delete folder '<n>'? Its <k> item(s) are not deleted; they go back to the <List> list.`; no terminal without `--yes` → exit 2. The items stay, in no folder                                              |
+| `folders move <item>… --to <folder> --type t`                                                  | Into the folder; an item in another folder leaves it. Already there → said, not sent. `--type` may be left out when `--to` is an id                                                                            |
+| `folders remove <item>… --type t`                                                              | Out of their folder; an item in no folder is said, not sent. Items are never deleted                                                                                                                           |
+| `agents\|pipelines\|skills\|toolkits\|credentials move <item>… --to-folder <f> \| --no-folder` | The same, for the command's type (`toolkits move --mcp` for MCPs)                                                                                                                                              |
 
 The list commands (`agents`, `pipelines list`, `skills list`, `toolkits list [--mcp]`,
 `credentials list`) end with a `FOLDER` column and take `--in-folder <folder>` (that type's folder;
@@ -1247,22 +1254,22 @@ elitea-cli webhooks create -f examples/webhook.yaml --secret-file ~/.pr-review.s
 elitea-cli webhooks rotate-secret pr-review --secret-file ~/.pr-review.secret.new
 ```
 
-| Command | What it does |
-|---|---|
-| `schedules` / `schedules list` | `ID NAME TARGET CRON TIMEZONE NEXT RUN LAST RUN STATE`; `--agent`, `--pipeline`, `-s`, `--paused`, `--on`, `--last-status`, `--limit` |
-| `webhooks` / `webhooks list` | `ID NAME TARGET TYPE LAST DELIVERY RUNNING STATE URL`; `--type github\|gitlab\|custom` and the same filters |
-| `get <name>` | The row; `-o yaml` is the file `update -f` takes. No secret is ever shown |
-| `create -f <file\|->` | Create from the platform's create body (JSON or YAML) |
-| `update <name> -f <file\|->` | Send only the changed fields; `--dry-run` prints a diff |
-| `edit <name>` | The row as YAML in `$VISUAL`/`$EDITOR` (0600 temp file) |
-| `pause <name>` / `resume <name>` | Switch it off or on |
-| `delete <name>` | Asks first; `--yes` skips. A schedule's run chats stay |
-| `history <name> [run]` | Runs newest first (`RUN STATUS TRIGGER VERSION STARTED DURATION TOKENS COST REQUESTED BY`), or one run with its events |
-| `decide <name> <run> approve\|reject` | Answer a run that waits for approval (only the owner decides) |
-| `schedules run <name> [--wait]` | Start a run now |
-| `schedules test-run -f <file> [--wait]` | Run a schedule file once without saving it; `--list`, `--show <run>`, `--decide <run> approve\|reject` |
-| `webhooks test <name> -f <body> [--wait]` | Try a webhook with a sample body (at most 512 KB, not stored on EliteA) |
-| `webhooks rotate-secret <name> [--now]` | A new secret; the old one keeps working for 24 hours (`--now`: at once) |
+| Command                                   | What it does                                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `schedules` / `schedules list`            | `ID NAME TARGET CRON TIMEZONE NEXT RUN LAST RUN STATE`; `--agent`, `--pipeline`, `-s`, `--paused`, `--on`, `--last-status`, `--limit` |
+| `webhooks` / `webhooks list`              | `ID NAME TARGET TYPE LAST DELIVERY RUNNING STATE URL`; `--type github\|gitlab\|custom` and the same filters                           |
+| `get <name>`                              | The row; `-o yaml` is the file `update -f` takes. No secret is ever shown                                                             |
+| `create -f <file\|->`                     | Create from the platform's create body (JSON or YAML)                                                                                 |
+| `update <name> -f <file\|->`              | Send only the changed fields; `--dry-run` prints a diff                                                                               |
+| `edit <name>`                             | The row as YAML in `$VISUAL`/`$EDITOR` (0600 temp file)                                                                               |
+| `pause <name>` / `resume <name>`          | Switch it off or on                                                                                                                   |
+| `delete <name>`                           | Asks first; `--yes` skips. A schedule's run chats stay                                                                                |
+| `history <name> [run]`                    | Runs newest first (`RUN STATUS TRIGGER VERSION STARTED DURATION TOKENS COST REQUESTED BY`), or one run with its events                |
+| `decide <name> <run> approve\|reject`     | Answer a run that waits for approval (only the owner decides)                                                                         |
+| `schedules run <name> [--wait]`           | Start a run now                                                                                                                       |
+| `schedules test-run -f <file> [--wait]`   | Run a schedule file once without saving it; `--list`, `--show <run>`, `--decide <run> approve\|reject`                                |
+| `webhooks test <name> -f <body> [--wait]` | Try a webhook with a sample body (at most 512 KB, not stored on EliteA)                                                               |
+| `webhooks rotate-secret <name> [--now]`   | A new secret; the old one keeps working for 24 hours (`--now`: at once)                                                               |
 
 - **Names** follow the agent rules (id, exact name, any case, or a unique part; a picker in a
   terminal). `schedules …` finds only schedules and `webhooks …` only webhooks:
@@ -1279,7 +1286,7 @@ elitea-cli webhooks rotate-secret pr-review --secret-file ~/.pr-review.secret.ne
   fields left out keep their value. `enabled` in the file → use `pause`/`resume` (exit 2); the
   target, the trigger, the webhook type and the owner can't change (create a new one, exit 2).
   Changed on EliteA since the file was read → `… was changed on the server since you opened it.
-  Overwrite?`; no or no terminal → exit 6, `--yes` overwrites. Only the owner edits a webhook.
+Overwrite?`; no or no terminal → exit 6, `--yes` overwrites. Only the owner edits a webhook.
 - **Sensitive tools**: when a save could use sensitive tools without you watching, EliteA lists
   them and the CLI asks `This schedule can use sensitive tools without you watching. Save it?`;
   `--yes` consents (the tools are still listed on stderr); without a terminal and without `--yes`
@@ -1288,10 +1295,10 @@ elitea-cli webhooks rotate-secret pr-review --secret-file ~/.pr-review.secret.ne
   "Run without asking" (exit 6).
 - **Connections**: every toolkit of a webhook must run without a person signed in. Otherwise the
   save (or `resume`) fails with one `<toolkit>: <status>` line each and `Sign in on these toolkits
-  in EliteA, then run the command again`, exit 6.
+in EliteA, then run the command again`, exit 6.
 - **Secrets**: a webhook's secret is shown **once**: `create` and `rotate-secret` print it on its
   own line and `Save this secret now; EliteA does not show it again` on stderr. `--secret-file
-  <path>` writes it to a new file (mode 0600) instead; the file must not exist and its folder must
+<path>` writes it to a new file (mode 0600) instead; the file must not exist and its folder must
   be writable, checked before anything is sent. If the write still fails after the change, the
   secret is printed and the command exits 1. `-o json` includes `secret`. A GitLab signing token is
   yours: no secret is printed, and `rotate-secret` needs `--signing-secret <whsec_…>` or
@@ -1332,13 +1339,13 @@ id=$(elitea-cli agents run 42 "Nightly report" --no-wait)   # returns at once
 }
 ```
 
-| `status` | Meaning | Exit code |
-|---|---|---|
-| `finished` | The agent answered | 0 |
-| `running` | Accepted, not waited for (`--no-wait`) | 0 |
-| `failed` | The run failed on EliteA | 1 |
-| `timeout` | `--timeout` passed; the run goes on on EliteA | 8 |
-| `waiting_for_input` | The agent waits for a human approval (or an MCP login) in EliteA | 8 |
+| `status`            | Meaning                                                          | Exit code |
+| ------------------- | ---------------------------------------------------------------- | --------- |
+| `finished`          | The agent answered                                               | 0         |
+| `running`           | Accepted, not waited for (`--no-wait`)                           | 0         |
+| `failed`            | The run failed on EliteA                                         | 1         |
+| `timeout`           | `--timeout` passed; the run goes on on EliteA                    | 8         |
+| `waiting_for_input` | The agent waits for a human approval (or an MCP login) in EliteA | 8         |
 
 The timeout defaults to `ELITEA_CLI_TIMEOUT`, then `config set timeout …`, else 30 minutes.
 Stopping to wait (timeout, approval, Ctrl-C) never cancels the run on EliteA: open
@@ -1348,33 +1355,33 @@ Stopping to wait (timeout, approval, Ctrl-C) never cancels the run on EliteA: op
 
 Every command (except `status` and `launch`, below) ends with one of these:
 
-| Exit code | |
-|---|---|
-| 0 | Success (or accepted, with `--no-wait`) |
-| 1 | Any other error: the run failed, EliteA unreachable or busy (503), an unexpected server error |
-| 2 | Usage: unknown flag, missing argument, bad value, confirmation or terminal needed outside a terminal |
-| 3 | Not logged in, or the token was rejected or expired |
-| 4 | Forbidden (403): your role or the token's scope doesn't allow this |
-| 5 | Not found (404), or a name (agent, pipeline, version, project, environment) that matches nothing or several |
-| 6 | Validation or conflict (400, 409, 422): each field error is printed as `<field>: <message>` |
-| 7 | A limit or budget was reached (429); `Retry after N s` when EliteA says when |
-| 8 | Still running, or waiting for input, on EliteA |
-| 10 | Inside Codex's sandbox: the command needs your approval (see [EliteA agents inside Codex](#elitea-agents-inside-codex)) |
-| 130 | Ctrl-C |
+| Exit code |                                                                                                                         |
+| --------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 0         | Success (or accepted, with `--no-wait`)                                                                                 |
+| 1         | Any other error: the run failed, EliteA unreachable or busy (503), an unexpected server error                           |
+| 2         | Usage: unknown flag, missing argument, bad value, confirmation or terminal needed outside a terminal                    |
+| 3         | Not logged in, or the token was rejected or expired                                                                     |
+| 4         | Forbidden (403): your role or the token's scope doesn't allow this                                                      |
+| 5         | Not found (404), or a name (agent, pipeline, version, project, environment) that matches nothing or several             |
+| 6         | Validation or conflict (400, 409, 422): each field error is printed as `<field>: <message>`                             |
+| 7         | A limit or budget was reached (429); `Retry after N s` when EliteA says when                                            |
+| 8         | Still running, or waiting for input, on EliteA                                                                          |
+| 10        | Inside Codex's sandbox: the command needs your approval (see [EliteA agents inside Codex](#elitea-agents-inside-codex)) |
+| 130       | Ctrl-C                                                                                                                  |
 
 `status` exits 1 in every not-logged-in state; `launch` exits with the coding agent's exit code.
 
 ### Errors
 
-| EliteA answers | elitea-cli prints |
-|---|---|
-| 403 | `Forbidden: <EliteA's message>` and `The token may lack permissions, or your role in project <id> does not allow this` |
-| 403 `TOKEN_SCOPE_*` (scoped token) | `This token is not allowed to do this (<code>). Create a token with the '<build\|run>' operation for project <id>` |
-| 403 from Cloudflare's firewall | `Cloudflare's firewall blocked this request (HTTP 403, Ray ID <id>); EliteA did not receive it. …` (exit 4). The token and your role are not the cause: give the Ray ID to EliteA support |
-| 429 | EliteA's own text (budget, run cap…) and `Retry after N s`; "budget … exhausted" only for a budget limit |
-| 400 / 409 / 422 | One `<field>: <message>` line per field |
-| 503 | GET: retried once after `retry_after` (at most 30 s). POST/PUT/PATCH/DELETE: `EliteA is busy (503); nothing was retried — try again` |
-| no answer | `Cannot reach <url>: <reason>` |
+| EliteA answers                     | elitea-cli prints                                                                                                                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 403                                | `Forbidden: <EliteA's message>` and `The token may lack permissions, or your role in project <id> does not allow this`                                                                    |
+| 403 `TOKEN_SCOPE_*` (scoped token) | `This token is not allowed to do this (<code>). Create a token with the '<build\|run>' operation for project <id>`                                                                        |
+| 403 from Cloudflare's firewall     | `Cloudflare's firewall blocked this request (HTTP 403, Ray ID <id>); EliteA did not receive it. …` (exit 4). The token and your role are not the cause: give the Ray ID to EliteA support |
+| 429                                | EliteA's own text (budget, run cap…) and `Retry after N s`; "budget … exhausted" only for a budget limit                                                                                  |
+| 400 / 409 / 422                    | One `<field>: <message>` line per field                                                                                                                                                   |
+| 503                                | GET: retried once after `retry_after` (at most 30 s). POST/PUT/PATCH/DELETE: `EliteA is busy (503); nothing was retried — try again`                                                      |
+| no answer                          | `Cannot reach <url>: <reason>`                                                                                                                                                            |
 
 ### Deleting and overwriting
 
@@ -1394,14 +1401,14 @@ elitea-cli api POST '/api/v2/elitea_core/conversations/prompt_lib/{project}' -f 
 echo '{"name":"x"}' | elitea-cli api PUT /api/v2/... -f -
 ```
 
-| Option | Meaning |
-|---|---|
-| `-f, --file <path>` | Request body from a file; `-` reads stdin |
-| `-F, --field key=value` | Repeatable. GET/DELETE: query parameters; POST/PUT/PATCH: a JSON body. Numbers and `true`/`false`/`null` are typed |
-| `-H, --header 'Name: value'` | Extra header (repeatable). `Authorization` is refused |
-| `-i, --include` | Also print the status line and response headers (stderr) |
-| `-O, --output-file <path>` | Write the response body to a file |
-| `-p, --project <id\|name>` | The project `{project}` stands for (default: the active one) |
+| Option                       | Meaning                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `-f, --file <path>`          | Request body from a file; `-` reads stdin                                                                          |
+| `-F, --field key=value`      | Repeatable. GET/DELETE: query parameters; POST/PUT/PATCH: a JSON body. Numbers and `true`/`false`/`null` are typed |
+| `-H, --header 'Name: value'` | Extra header (repeatable). `Authorization` is refused                                                              |
+| `-i, --include`              | Also print the status line and response headers (stderr)                                                           |
+| `-O, --output-file <path>`   | Write the response body to a file                                                                                  |
+| `-p, --project <id\|name>`   | The project `{project}` stands for (default: the active one)                                                       |
 
 `<path>` starts with `/`; a full URL is accepted only on the environment's own origin, so the token
 is never sent anywhere else. Redirects are not followed. An error status prints EliteA's raw
@@ -1416,11 +1423,11 @@ elitea-cli config set timeout 60   # minutes `run` waits
 elitea-cli config unset timeout
 ```
 
-| Setting | Values | Default | Environment variable (wins) |
-|---|---|---|---|
-| `output` | `table`, `json`, `yaml` | `table` | `ELITEA_CLI_OUTPUT` |
-| `color` | `auto`, `never` | `auto` | `NO_COLOR` |
-| `timeout` | 1–240 (minutes) | 30 | `ELITEA_CLI_TIMEOUT` |
+| Setting   | Values                  | Default | Environment variable (wins) |
+| --------- | ----------------------- | ------- | --------------------------- |
+| `output`  | `table`, `json`, `yaml` | `table` | `ELITEA_CLI_OUTPUT`         |
+| `color`   | `auto`, `never`         | `auto`  | `NO_COLOR`                  |
+| `timeout` | 1–240 (minutes)         | 30      | `ELITEA_CLI_TIMEOUT`        |
 
 Settings apply to all environments. An unknown key or value exits 2 and lists the allowed values.
 
@@ -1449,16 +1456,16 @@ elitea-cli launch codex -- exec "fix the failing test"
 elitea-cli launch copilot -- -p "explain this repo"
 ```
 
-| Option | Meaning |
-|---|---|
-| `-m, --model <name>` | Model to use (saved for next time) |
-| `--fast-model <name>` | Small model for Claude Code's background tasks (the haiku slot) |
-| `--pick` | Choose models again interactively |
-| `-p, --project <id\|name>` | Use this project for this launch only; the active project and its model choices stay |
-| `--env <name>` | Use this saved environment (server) for this launch only |
-| `--check` | Check the token and the project's models, then make one tiny model call through `/llm` in the agent's own format: `OK <model> <ms>` or the error, exit 0 or 1. Starts nothing; for support and CI smoke tests |
-| `--print` | Print the environment and command instead of launching (token redacted); saves nothing |
-| `-- <args>` | Passed to the agent unchanged |
+| Option                     | Meaning                                                                                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-m, --model <name>`       | Model to use (saved for next time)                                                                                                                                                                            |
+| `--fast-model <name>`      | Small model for Claude Code's background tasks (the haiku slot)                                                                                                                                               |
+| `--pick`                   | Choose models again interactively                                                                                                                                                                             |
+| `-p, --project <id\|name>` | Use this project for this launch only; the active project and its model choices stay                                                                                                                          |
+| `--env <name>`             | Use this saved environment (server) for this launch only                                                                                                                                                      |
+| `--check`                  | Check the token and the project's models, then make one tiny model call through `/llm` in the agent's own format: `OK <model> <ms>` or the error, exit 0 or 1. Starts nothing; for support and CI smoke tests |
+| `--print`                  | Print the environment and command instead of launching (token redacted); saves nothing                                                                                                                        |
+| `-- <args>`                | Passed to the agent unchanged                                                                                                                                                                                 |
 
 The model you choose is remembered per agent and project. elitea-cli never writes to `~/.claude`,
 `~/.codex`, `~/.copilot` or your shell profile: everything is passed to the agent for this run only, so your own
@@ -1508,14 +1515,14 @@ prompt is yours to answer.
 
 `launch` checks, in this order, and starts nothing when one fails:
 
-| Check | Message | Exit |
-|---|---|---|
-| The agent is installed | `<agent> is not installed. Install it with: …` | 1 |
-| It is the tested version or newer (Claude Code 2.1.284, Codex 0.150.0, Copilot CLI 1.0.122) | `<agent> <v> is older than the oldest tested version …` | 1 |
-| You are logged in | In a terminal: the login flow, then the launch goes on. Otherwise: `Not logged in — run elitea-cli login or set ELITEA_CLI_URL and ELITEA_CLI_TOKEN` | 3 |
-| The token still works | `Your ELITEA token for <environment> has expired — run elitea-cli login` | 3 |
-| The project has models | `No models in project <id> work with <agent>. Ask your project admin to add a model.` | 1 |
-| `-m` / `-p` name something that exists | `Model "<m>" is not available…` / `Project "<p>" not found…` | 5 |
+| Check                                                                                       | Message                                                                                                                                              | Exit |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| The agent is installed                                                                      | `<agent> is not installed. Install it with: …`                                                                                                       | 1    |
+| It is the tested version or newer (Claude Code 2.1.284, Codex 0.150.0, Copilot CLI 1.0.122) | `<agent> <v> is older than the oldest tested version …`                                                                                              | 1    |
+| You are logged in                                                                           | In a terminal: the login flow, then the launch goes on. Otherwise: `Not logged in — run elitea-cli login or set ELITEA_CLI_URL and ELITEA_CLI_TOKEN` | 3    |
+| The token still works                                                                       | `Your ELITEA token for <environment> has expired — run elitea-cli login`                                                                             | 3    |
+| The project has models                                                                      | `No models in project <id> work with <agent>. Ask your project admin to add a model.`                                                                | 1    |
+| `-m` / `-p` name something that exists                                                      | `Model "<m>" is not available…` / `Project "<p>" not found…`                                                                                         | 5    |
 
 Once the agent runs, `launch` exits with the agent's own exit code.
 
@@ -1523,13 +1530,13 @@ Once the agent runs, `launch` exits with the agent's own exit code.
 
 The agent shows these itself, as EliteA's `/llm` gateway answers them:
 
-| What happened | `/llm` answers | What to do |
-|---|---|---|
-| Token expired or revoked | 401 `auth_error` | `elitea-cli login`, then launch again |
-| Model removed from the project, or not available to it | 403 `team_model_access_denied` | `elitea-cli launch <agent> --pick` |
-| Your role or the token's scope doesn't allow the project | 403 | Ask your project admin, or log in with another token |
-| Project or member budget used up | 429 `budget_exceeded` | Ask your project admin to raise the budget |
-| Rate limit | 429 | Wait and retry; the agent usually retries by itself |
+| What happened                                            | `/llm` answers                 | What to do                                           |
+| -------------------------------------------------------- | ------------------------------ | ---------------------------------------------------- |
+| Token expired or revoked                                 | 401 `auth_error`               | `elitea-cli login`, then launch again                |
+| Model removed from the project, or not available to it   | 403 `team_model_access_denied` | `elitea-cli launch <agent> --pick`                   |
+| Your role or the token's scope doesn't allow the project | 403                            | Ask your project admin, or log in with another token |
+| Project or member budget used up                         | 429 `budget_exceeded`          | Ask your project admin to raise the budget           |
+| Rate limit                                               | 429                            | Wait and retry; the agent usually retries by itself  |
 
 `elitea-cli launch <agent> --check` runs the same call the agent makes and prints which of these
 you are hitting.
@@ -1602,11 +1609,11 @@ Claude runs `elitea-cli agents list --json`, `elitea-cli agents chat <agent> "<m
 `elitea-cli pipelines run <pipeline> "<input>" -o json` through its Bash tool and reuses the conversation for follow-ups. The agent runs on EliteA and
 sees only the message Claude sends it (Claude includes the code it needs), not your files.
 
-| Slash command | |
-|---|---|
-| `/elitea:agents [search] [--project …]` | Agents and pipelines in the project |
-| `/elitea:projects` | Your projects, the active one marked |
-| `/elitea:chat <agent> <message>` | Send a message to an agent and show its answer |
+| Slash command                                  |                                                 |
+| ---------------------------------------------- | ----------------------------------------------- |
+| `/elitea:agents [search] [--project …]`        | Agents and pipelines in the project             |
+| `/elitea:projects`                             | Your projects, the active one marked            |
+| `/elitea:chat <agent> <message>`               | Send a message to an agent and show its answer  |
 | `/elitea:toolkits [toolkit \| type \| search]` | Toolkits in the project, or one toolkit's tools |
 
 Toolkits work from the chat too ("give the Release bot agent the Jira EL toolkit with only
@@ -1616,6 +1623,7 @@ setting it gives you the `--secret-env` command to run yourself. Before `toolkit
 tool and its arguments and waits for your OK, because the tool acts on the real service.
 
 What `launch` adds to the `claude` command line (nothing is written into `~/.claude`):
+
 - `--append-system-prompt`: server, user and active project;
 - `--plugin-dir ~/.elitea-cli/claude-plugin`: the `elitea` skill and the slash commands;
 - `--settings` permissions: only read commands run without a prompt (`status`, `projects`,
@@ -1662,6 +1670,7 @@ yourself.
 
 What `launch` adds to the `codex` command line (nothing is written into `~/.codex`; your own
 `developer_instructions` from `~/.codex/config.toml` are kept and come first):
+
 - `-c developer_instructions=…`: server, user and active project, and the `elitea` skill
   (about 19 KB; `--print` shows only its size);
 - a sandbox permission profile `elitea-cli` (`-c default_permissions=…`, `-c permissions.elitea-cli.…`
@@ -1719,6 +1728,7 @@ If the folder has its own `elitea` skill (`.github/skills/elitea/`, `.claude/ski
 `.agents/skills/elitea/`), Copilot uses it instead of elitea-cli's; `launch` says so before starting.
 
 What `launch` adds (nothing is written into `~/.copilot`, `.github/` or the repo):
+
 - `--plugin-dir ~/.elitea-cli/copilot-plugin`: the `elitea` skill, the `/elitea:*` commands and two
   hooks that run the `elitea-cli` shim: `sessionStart` gives Copilot your server, user and project
   (`ELITEA_CLI_COPILOT_CONTEXT`), and `PreToolUse` lets read commands run and asks for the rest
@@ -1735,18 +1745,18 @@ same level of protection as the permission rules in Claude Code.
 
 ## Environment
 
-| Variable | |
-|---|---|
-| `ELITEA_CLI_ENV` | Use this saved environment (like `--env`) |
-| `ELITEA_CLI_URL` | Use the environment of this server, or a temporary unsaved one (CI) |
-| `ELITEA_CLI_TOKEN` | Use this token for the selected environment instead of the stored one (CI) |
-| `ELITEA_CLI_PROJECT` | Override the project id of the selected environment |
-| `ELITEA_CLI_HOME` | Config directory (default `~/.elitea-cli`) |
-| `ELITEA_CLI_NO_KEYCHAIN` | Store the token in a file instead of the keychain |
-| `ELITEA_CLI_OUTPUT` | Default `-o` of list/get commands (`table`, `json`, `yaml`) |
-| `ELITEA_CLI_TIMEOUT` | Minutes `run` waits (1–240) |
-| `NO_COLOR` | No ANSI colours |
-| `ELITEA_CLI_DEBUG` | Same as `--debug` |
+| Variable                 |                                                                            |
+| ------------------------ | -------------------------------------------------------------------------- |
+| `ELITEA_CLI_ENV`         | Use this saved environment (like `--env`)                                  |
+| `ELITEA_CLI_URL`         | Use the environment of this server, or a temporary unsaved one (CI)        |
+| `ELITEA_CLI_TOKEN`       | Use this token for the selected environment instead of the stored one (CI) |
+| `ELITEA_CLI_PROJECT`     | Override the project id of the selected environment                        |
+| `ELITEA_CLI_HOME`        | Config directory (default `~/.elitea-cli`)                                 |
+| `ELITEA_CLI_NO_KEYCHAIN` | Store the token in a file instead of the keychain                          |
+| `ELITEA_CLI_OUTPUT`      | Default `-o` of list/get commands (`table`, `json`, `yaml`)                |
+| `ELITEA_CLI_TIMEOUT`     | Minutes `run` waits (1–240)                                                |
+| `NO_COLOR`               | No ANSI colours                                                            |
+| `ELITEA_CLI_DEBUG`       | Same as `--debug`                                                          |
 
 ## Development
 
