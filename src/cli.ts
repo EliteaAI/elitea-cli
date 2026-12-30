@@ -148,7 +148,7 @@ import { scrub, scrubAll } from "./redact.js";
 import type { ItemKind } from "./resolve.js";
 import { setEnvFlag } from "./session.js";
 
-const VERSION = "0.1.0";
+const VERSION = "1.0.1";
 const PROJECT_HELP = "use this project instead of the active one";
 const OUTPUT_HELP = "table, json or yaml";
 const ENV_HELP = "saved environment to use for this command (see `elitea-cli env list`)";
